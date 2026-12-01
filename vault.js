@@ -189,6 +189,7 @@ export function setupVault({ copyText, confirmAction }) {
   dialog.addEventListener("cancel", event => { event.preventDefault(); void closeVault(); });
   dialog.addEventListener("close", () => { if (!dialog.open) forget(); });
   window.addEventListener("pagehide", lock);
+  window.addEventListener("promptKeeperLockPrivate", lock);
   for (const event of ["pointerdown", "keydown", "input"]) dialog.addEventListener(event, activity, true);
   function checkDeadline() { if (current?.key && Date.now() >= current.deadline) lock(); }
   window.addEventListener("focus", checkDeadline);

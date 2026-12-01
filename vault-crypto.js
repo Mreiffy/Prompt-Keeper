@@ -51,14 +51,14 @@ export function deviceBinding(id) {
 }
 export async function deviceAvailable() {
   if (nativeDevice) return nativeDevice.postMessage({ action: "available" });
-  if (location.hostname !== "localhost" || !window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable) return false;
+  if (location.hostname !== "localhost" || !window.PublicKeyCredential || !navigator.credentials) return false;
   const capabilities = await PublicKeyCredential.getClientCapabilities?.();
-  return capabilities?.["extension:prf"] !== false && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+  return capabilities?.["extension:prf"] !== false;
 }
 async function assertion(binding, signal) {
   const credential = await navigator.credentials.get({ signal, publicKey: {
     challenge: random(32), timeout: 60000, userVerification: "required",
-    allowCredentials: [{ type: "public-key", id: decode(binding.credential), transports: ["internal"] }],
+    allowCredentials: [{ type: "public-key", id: decode(binding.credential) }],
     extensions: { prf: { eval: { first: decode(binding.salt) } } },
   } });
   const result = credential?.getClientExtensionResults().prf?.results?.first;
@@ -81,7 +81,8 @@ export async function enableDevice(id, key, signal) {
       rp: { name: "Prompt Keeper" }, user: { id: random(32), name: "Private prompts " + id.slice(0, 8), displayName: "Prompt Keeper" },
       challenge: random(32), timeout: 60000, attestation: "none",
       pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
-      authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "preferred", userVerification: "required" },
+      authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
+      hints: ["client-device", "hybrid", "security-key"],
       extensions: { prf: { eval: { first: salt } } },
     } });
     const prf = credential?.getClientExtensionResults().prf;

@@ -120,6 +120,10 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         setupMenu()
         setupHotkey()
         createWindows()
+        let workspaceEvents = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            workspaceEvents.addObserver(self, selector: #selector(lockPrivatePrompts), name: name, object: nil)
+        }
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self = self, event.keyCode == UInt16(kVK_Escape), self.panel?.isVisible == true else { return event }
             self.dismiss()
@@ -148,6 +152,7 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { openLibrary(); return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         if let escapeMonitor = escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         if let hotKey = hotKey { UnregisterEventHotKey(hotKey) }
         if let handler = handler { RemoveEventHandler(handler) }
@@ -237,6 +242,7 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         mainWindow.title = "Prompt Keeper"
         mainWindow.minSize = NSSize(width: 720, height: 500)
         mainWindow.isReleasedWhenClosed = false
+        mainWindow.delegate = self
         mainWindow.center()
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 680, height: 560), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         panel.title = "Quick launcher"
@@ -290,7 +296,12 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         previousApp = nil
     }
     func windowWillClose(_ notification: Notification) {
-        if let window = notification.object as? NSWindow, window === panel { dismiss() }
+        guard let window = notification.object as? NSWindow else { return }
+        if window === panel { dismiss() }
+        if window === mainWindow { lockPrivatePrompts() }
+    }
+    @objc func lockPrivatePrompts() {
+        (mainWindow.contentView as? WKWebView)?.evaluateJavaScript("window.dispatchEvent(new Event('promptKeeperLockPrivate'))", completionHandler: nil)
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "promptKeeper", message.frameInfo.isMainFrame, config.trusted(message.frameInfo.request.url), let webView = message.webView, config.trusted(webView.url), let body = message.body as? [String: Any], let type = body["type"] as? String else { return }

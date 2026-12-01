@@ -593,7 +593,7 @@ function revisionFields(prompt) {
     ["content", "Prompt", cleanString(prompt.content)],
     ["collection", "Collection", cleanCollection(prompt.collection)],
     ["tags", "Tags", (prompt.tags || []).join("\n")],
-    ["notes", "Private notes", cleanString(prompt.notes)],
+    ["notes", "Library notes", cleanString(prompt.notes)],
   ];
 }
 

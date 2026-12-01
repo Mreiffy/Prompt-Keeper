@@ -670,4 +670,6 @@ test("PIN vault supports a user-verified platform passkey and PIN fallback", asy
   await page.click("#vaultLock"); await page.click("#privatePromptsBtn"); await page.locator("#vaultSecret").waitFor();
   assert.equal(await page.locator("#vaultDeviceUnlock").isVisible(), false);
   await page.fill("#vaultSecret", "14725836"); await page.click("#vaultSubmit"); await page.locator("#vaultWorkspace").waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event("promptKeeperLockPrivate")));
+  assert.equal(await page.locator("#vaultDialog").isVisible(), false);
 });
