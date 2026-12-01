@@ -17,7 +17,10 @@ export async function startTestServer({ tools = true } = {}) {
   await writeFile(path.join(data, "prompts.json"), JSON.stringify({ version: 2, prompts: fixtures }));
   if (tools) {
     for (const name of ["codex", "claude"]) {
-      await writeFile(path.join(bin, name), `#!${process.execPath}\nlet input = ""; process.stdin.on("data", c => input += c); process.stdin.on("end", () => { if (input === "overflow") process.stdout.write("x".repeat(2000000)); else setTimeout(() => { process.stdout.write(JSON.stringify({tool:${JSON.stringify(name)},args:process.argv.slice(2),prompt:input})); }, input === "slow" ? 500 : 0); });\n`, { mode: 0o700 });
+      const entry = name === "codex" ? "@openai/codex/bin/codex.js" : "@anthropic-ai/claude-code/cli.js";
+      const file = process.platform === "win32" ? path.join(bin, "node_modules", entry) : path.join(bin, name);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, `#!${process.execPath}\nlet input = ""; process.stdin.on("data", c => input += c); process.stdin.on("end", () => { if (input === "overflow") process.stdout.write("x".repeat(2000000)); else setTimeout(() => { process.stdout.write(JSON.stringify({tool:${JSON.stringify(name)},args:process.argv.slice(2),prompt:input})); }, input === "slow" ? 500 : 0); });\n`, { mode: 0o700 });
     }
   }
   const child = spawn(process.execPath, [path.join(appDirectory, "server.mjs")], {

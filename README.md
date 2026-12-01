@@ -2,6 +2,32 @@
 
 A private desktop prompt library built around find, fill, and copy. Requires Node 22.13+ with its bundled SQLite support. No account, cloud service, or runtime npm dependencies are required.
 
+## Getting started
+
+On **Windows, macOS, or Linux**, install Node.js 22.13 or newer, download or clone this repository, and run `npm start -- --open` in its folder. This starts Prompt Keeper on your computer and opens your default browser. On Windows you can also double-click **desktop/Start Prompt Keeper.cmd**. Use `npm start` for a terminal-only launch and open [localhost on port 5179](http://localhost:5179/).
+
+On macOS, `npm run build:mac` builds **build/Prompt Keeper.app** with Xcode Command Line Tools. The native app includes a floating launcher, a global shortcut, and the app logo in the menu bar.
+
+Choose **Workspace settings → Appearance** for Day, Dark, or System. System follows your device as its appearance changes. Each browser profile and the Mac app remember their own choice.
+
+## Use prompts in chat
+
+**Agents with local MCP support.** Open **Workspace settings → Copy MCP config** and add the copied server to your MCP client. Claude Desktop and Gemini CLI accept the `mcpServers` JSON shape. For Codex, use `codex mcp add prompt-keeper --env PROMPT_KEEPER_DATA_DIR="<data directory>" -- "<node executable>" "<path to mcp.mjs>"` with the values from that same configuration. Restart the client, then ask it to “find my company brief prompt and fill it for Acme.” The server provides `search_prompts`, `get_prompt`, and MCP prompt templates with named inputs. It reads the regular library directly and can run while the app is closed.
+
+**ChatGPT, Grok, Claude, Gemini, and other web chats.** In Chrome or Edge, open the extensions page and enable Developer mode. Choose **Load unpacked** and select the `extension` folder from this repository. On the Mac app, **Workspace settings → Extension folder** opens the bundled copy in Finder. Start Prompt Keeper, click a chat’s message box, then click the extension or press **Alt/Option+Shift+P**. Find a prompt, fill its inputs, and choose **Insert in chat**. Review it in the message box and send when ready. The extension uses the local app on port 5179 by default. Its options let you change the port.
+
+The picker inserts only the prompt you choose. The MCP tools read regular prompts and exclude Trash, revision history, notes, and the encrypted vault. Neither integration needs a public server or a model-provider API key.
+
+## Private prompts
+
+Open **Private prompts** in the library navigation. Set a password of at least 12 characters or a PIN of 8–16 digits. Use **New private prompt** to create an entry, then choose **Save private prompt**. Closing the vault or leaving it idle for five minutes locks it.
+
+Choose **Enable device unlock** inside the vault to enroll compatible hardware. The native Mac app uses Touch ID and the Secure Enclave. At `localhost`, browsers can use platform passkeys with user verification and the WebAuthn PRF extension, including supported Face ID, fingerprint, and Windows Hello configurations. Your device chooses the verification method. The password or PIN works independently of device unlock. Keep it somewhere safe for recovery.
+
+Titles and text are encrypted with AES-256-GCM before being sent to the local server. PBKDF2-SHA-256 with a random salt and 600,000 iterations protects the vault key. Device enrollment uses a separate hardware- or passkey-protected copy of that key. Search, quick launch, JSON exports, and ordinary library backups contain only regular prompts. To back up the encrypted vault, quit the server and copy `private.sqlite` from your data directory. Restoring that file requires the original password or PIN.
+
+## Library
+
 - Choose a prompt, fill its blanks, and copy the finished text.
 - Both `{{company}}` and `[COMPANY]` work. Matching names share one input, regardless of case. Square-bracket names must be uppercase; Markdown links remain literal. `[COMPANY's]` uses the same company input and adds the possessive.
 - Missing inputs are listed and must be filled before copying or running.
@@ -39,7 +65,7 @@ Run `node server.mjs`, then open http://127.0.0.1:5179. `PORT` or `PROMPT_KEEPER
 
 ## Native Desktop Build
 
-`zsh desktop/build-native.zsh OUTPUT_DIRECTORY` compiles the macOS executable using Xcode command-line tools. Bundle that executable as `Contents/MacOS/Prompt Keeper`, the web sources including `storage.mjs` under `Contents/Resources/prompt-keeper`, `PromptKeeper.icns` as `Contents/Resources/PromptKeeper-Blue.icns`, and `desktop/Info.plist` as `Contents/Info.plist`. The original shell launcher is retained in source as a fallback. The native app has a regular library window and a separate floating quick launcher. Closing windows leaves the app and shortcut available; Quit unregisters the shortcut and leaves the local server running for other open clients.
+`npm run build:mac` assembles and locally signs the app. To choose its output directory, run `zsh desktop/package-macos.zsh OUTPUT_DIRECTORY`. Closing windows leaves the app and shortcut available. Quit unregisters the shortcut and leaves the local server running for other open clients.
 
 For isolated previews, the native app honors `PROMPT_KEEPER_PORT`, `PROMPT_KEEPER_DATA_DIR`, `--url-port`, and the optional plist keys `PromptKeeperPort` / `PromptKeeperDataDirectory`. Release bundles should omit preview-only plist keys.
 

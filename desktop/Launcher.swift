@@ -2,6 +2,9 @@ import AppKit
 import WebKit
 import Carbon
 import UniformTypeIdentifiers
+import CryptoKit
+import LocalAuthentication
+import Security
 
 struct Configuration {
     let port: Int
@@ -37,6 +40,65 @@ struct Configuration {
     }
 }
 enum ConfigError: Error { case invalidPort, invalidDataDirectory }
+
+// The stored handle is an opaque Secure Enclave key representation. Every use of
+// its private key requires the currently enrolled biometrics on this Mac.
+final class PrivateVaultDevice: NSObject, WKScriptMessageHandlerWithReply {
+    let config: Configuration
+    init(config: Configuration) { self.config = config }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler reply: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, config.trusted(message.frameInfo.request.url),
+              config.trusted(message.webView?.url), let body = message.body as? [String: Any],
+              let action = body["action"] as? String else { reply(nil, "Untrusted request."); return }
+        let context = LAContext()
+        context.localizedReason = "Unlock private prompts in Prompt Keeper"
+        context.localizedFallbackTitle = ""
+        let available = SecureEnclave.isAvailable && context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        if action == "available" { reply(available, nil); return }
+        guard available, let id = body["id"] as? String, UUID(uuidString: id) != nil else {
+            reply(nil, "Touch ID is unavailable. Use your password or PIN."); return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let aad = Data(id.utf8)
+                let privateKey: SecureEnclave.P256.KeyAgreement.PrivateKey
+                let peer: P256.KeyAgreement.PublicKey
+                if action == "enroll" {
+                    guard let acl = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                        [.privateKeyUsage, .biometryCurrentSet], nil) else { throw CocoaError(.featureUnsupported) }
+                    privateKey = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: acl, authenticationContext: context)
+                    peer = P256.KeyAgreement.PrivateKey().publicKey
+                } else if action == "unlock", let handle = Self.data(body, "handle"), let peerBytes = Self.data(body, "peer") {
+                    privateKey = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: handle, authenticationContext: context)
+                    peer = try P256.KeyAgreement.PublicKey(x963Representation: peerBytes)
+                } else { throw CocoaError(.coderInvalidValue) }
+                let shared = try privateKey.sharedSecretFromKeyAgreement(with: peer)
+                let wrappingKey = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: aad,
+                    sharedInfo: Data("Prompt Keeper private vault v1".utf8), outputByteCount: 32)
+                let result: Any
+                if action == "enroll", let key = Self.data(body, "key"), key.count == 32 {
+                    let box = try AES.GCM.seal(key, using: wrappingKey, authenticating: aad)
+                    guard let sealed = box.combined else { throw CocoaError(.coderInvalidValue) }
+                    result = ["handle": privateKey.dataRepresentation.base64EncodedString(),
+                              "peer": peer.x963Representation.base64EncodedString(), "sealed": sealed.base64EncodedString()]
+                } else if action == "unlock", let sealed = Self.data(body, "sealed") {
+                    let box = try AES.GCM.SealedBox(combined: sealed)
+                    result = try AES.GCM.open(box, using: wrappingKey, authenticating: aad).base64EncodedString()
+                } else { throw CocoaError(.coderInvalidValue) }
+                DispatchQueue.main.async { reply(result, nil) }
+            } catch {
+                DispatchQueue.main.async { reply(nil, "Touch ID could not unlock private prompts. Use your password or PIN.") }
+            }
+        }
+    }
+
+    private static func data(_ body: [String: Any], _ field: String) -> Data? {
+        guard let string = body[field] as? String, string.utf8.count <= 8192 else { return nil }
+        return Data(base64Encoded: string)
+    }
+}
 
 final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, NSWindowDelegate {
     let config: Configuration
@@ -128,8 +190,13 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         NSApp.mainMenu = mainMenu
     }
     func setupMenu() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.title = "PK"
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let logo = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+        logo.size = NSSize(width: 20, height: 20)
+        statusItem.button?.image = logo
+        statusItem.button?.imagePosition = .imageOnly
+        statusItem.button?.toolTip = "Prompt Keeper"
+        statusItem.button?.setAccessibilityLabel("Prompt Keeper")
         let menu = NSMenu()
         let quick = NSMenuItem(title: "Quick launcher", action: #selector(showLauncher), keyEquivalent: "")
         quick.target = self
@@ -182,6 +249,7 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     func webView(url: URL) -> WKWebView {
         let controller = WKUserContentController()
         controller.add(self, name: "promptKeeper")
+        controller.addScriptMessageHandler(PrivateVaultDevice(config: config), contentWorld: .page, name: "privateVaultDevice")
         let settings = WKWebViewConfiguration()
         settings.userContentController = controller
         let view = WKWebView(frame: .zero, configuration: settings)
@@ -227,6 +295,19 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "promptKeeper", message.frameInfo.isMainFrame, config.trusted(message.frameInfo.request.url), let webView = message.webView, config.trusted(webView.url), let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
         switch type {
+        case "showExtension":
+            let folder = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Browser Extension", isDirectory: true)
+            NSWorkspace.shared.open(folder)
+        case "appearance":
+            let appearance: NSAppearance?
+            switch body["mode"] as? String {
+            case "day": appearance = NSAppearance(named: .aqua)
+            case "dark": appearance = NSAppearance(named: .darkAqua)
+            case "system": appearance = nil
+            default: return
+            }
+            mainWindow.appearance = appearance
+            panel.appearance = appearance
         case "dismiss": if webView === panel.contentView { dismiss() }
         case "openLibrary":
             guard body["promptId"] == nil || body["promptId"] is String else { return }

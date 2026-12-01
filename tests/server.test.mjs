@@ -72,7 +72,7 @@ test("private desktop API safety and persistence", async (t) => {
     const backups = await (await get("/api/backups")).json();
     assert.ok(backups.backups.some(backup => backup.reason === "migration"));
     assert.ok(backups.backups.some(backup => backup.reason === "daily"));
-    assert.equal((await stat(path.join(server.data, "library.sqlite"))).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal((await stat(path.join(server.data, "library.sqlite"))).mode & 0o777, 0o600);
     assert.equal((await put(state.store)).status, 409);
     state = await server.state();
     assert.equal(state.store.prompts[0].notes, "Changed safely");

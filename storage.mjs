@@ -17,8 +17,11 @@ export function atomicWrite(target, data) {
     fsyncSync(fd);
     closeSync(fd); fd = undefined;
     renameSync(temporary, target);
-    const directory = openSync(path.dirname(target), "r");
-    try { fsyncSync(directory); } finally { closeSync(directory); }
+    // Windows flushes the file handle but does not support fsync on directories.
+    if (process.platform !== "win32") {
+      const directory = openSync(path.dirname(target), "r");
+      try { fsyncSync(directory); } finally { closeSync(directory); }
+    }
   } finally {
     if (fd !== undefined) closeSync(fd);
     if (existsSync(temporary)) unlinkSync(temporary);
@@ -74,10 +77,9 @@ export class LibraryStorage {
       db.prepare("INSERT INTO metadata VALUES('revision',?)").run(newRevision());
       db.exec("COMMIT");
       db.close();
-      const fd = openSync(temporary, "r"); try { fsyncSync(fd); } finally { closeSync(fd); }
+      const fd = openSync(temporary, "r+"); try { fsyncSync(fd); } finally { closeSync(fd); }
       renameSync(temporary, this.file);
       atomicWrite(this.marker, "1\n");
-      const directory = openSync(this.directory, "r"); try { fsyncSync(directory); } finally { closeSync(directory); }
     } catch (error) {
       try { db.close(); } catch {}
       throw error;

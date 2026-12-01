@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LibraryStorage } from "./storage.mjs";
+import { readVault, validVault, writeVault } from "./vault-store.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,7 +38,7 @@ const SECURITY_HEADERS = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
   "Cache-Control": "no-store",
 };
-const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
+const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/appearance.js", "/template.js", "/vault.js", "/vault-crypto.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -270,10 +271,22 @@ function safeStaticPath(urlPath) {
   return PUBLIC_FILES.has(normalized) ? path.join(__dirname, normalized) : null;
 }
 
-function toolAvailable(command) {
-  return (process.env.PATH || "").split(path.delimiter).some((directory) => {
-    try { accessSync(path.join(directory, command), constants.X_OK); return statSync(path.join(directory, command)).isFile(); } catch { return false; }
-  });
+function resolveTool(name) {
+  const windows = process.platform === "win32";
+  const npmEntry = name === "codex" ? "@openai/codex/bin/codex.js" : "@anthropic-ai/claude-code/cli.js";
+  for (const directory of (process.env.PATH || "").split(path.delimiter).filter(Boolean)) {
+    const executable = path.resolve(directory, windows ? name + ".exe" : name);
+    try {
+      accessSync(executable, constants.X_OK);
+      if (statSync(executable).isFile()) return { executable, prefix: [] };
+    } catch { /* Try the next candidate. */ }
+    if (windows) {
+      // Start npm-installed CLIs with Node directly, without a command shell.
+      const script = path.resolve(directory, "node_modules", npmEntry);
+      if (statSync(script, { throwIfNoEntry: false })?.isFile()) return { executable: process.execPath, prefix: [script] };
+    }
+  }
+  return null;
 }
 
 function commandForTool(tool) {
@@ -285,7 +298,8 @@ function commandForTool(tool) {
 function runTool({ tool, prompt, cwd }, res) {
   const spec = commandForTool(tool);
   if (!spec) throw new HttpError(422, "Unsupported tool.");
-  if (!toolAvailable(spec.command)) throw new HttpError(422, `${spec.command} CLI is not installed or not on PATH.`);
+  const program = resolveTool(spec.command);
+  if (!program) throw new HttpError(422, `${spec.command} CLI is not installed or not on PATH.`);
   if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 200000) throw new HttpError(422, "Prompt is empty or exceeds 200,000 characters.");
   if (running) throw new HttpError(409, "Another prompt is still running. Wait for it to finish.");
 
@@ -297,7 +311,7 @@ function runTool({ tool, prompt, cwd }, res) {
   return new Promise((resolve) => {
     running = true;
     const startedAt = Date.now();
-    const child = spawn(spec.command, spec.args, {
+    const child = spawn(program.executable, [...program.prefix, ...spec.args], {
       cwd: runCwd,
       stdio: ["pipe", "pipe", "pipe"],
       env: process.env,
@@ -388,15 +402,39 @@ async function handleApi(req, res, url) {
         ...readStoreRecord(),
         meta: {
           defaultCwd: DEFAULT_CWD,
+          platform: process.platform,
           sessionToken: SESSION_TOKEN,
           storage: "sqlite",
           backupWarning: storage.backupWarning,
           tools: {
-            codexExec: toolAvailable("codex"),
-            claudePrint: toolAvailable("claude"),
+            codexExec: Boolean(resolveTool("codex")),
+            claudePrint: Boolean(resolveTool("claude")),
           },
         },
       });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/mcp-config") {
+      sendJson(res, 200, { mcpServers: { "prompt-keeper": {
+        command: process.execPath, args: [path.join(__dirname, "mcp.mjs")], env: { PROMPT_KEEPER_DATA_DIR: DATA_DIR },
+      } } });
+      return;
+    }
+
+    if (url.pathname === "/api/vault") {
+      const file = path.join(DATA_DIR, "private.sqlite");
+      if (req.method === "GET") {
+        sendJson(res, 200, { ...readVault(file), sessionToken: SESSION_TOKEN });
+      } else if (req.method === "PUT") {
+        const expected = req.headers["if-match"];
+        if (!expected) throw new HttpError(428, "A private vault revision is required.");
+        const vault = JSON.parse(await readRequestBody(req));
+        if (!validVault(vault)) throw new HttpError(422, "Invalid encrypted vault.");
+        const revision = writeVault(file, vault, expected);
+        if (!revision) throw new HttpError(409, "Private prompts changed in another window. Copy any unsaved edits, then close and reopen Private prompts.");
+        sendJson(res, 200, { revision });
+      } else throw new HttpError(405, "Method not allowed.");
       return;
     }
 
@@ -489,6 +527,28 @@ server.requestTimeout = 30_000;
 server.headersTimeout = 15_000;
 try { readStoreRecord(); storage.dailyBackup(); } catch { /* Recovery remains available when the library cannot be opened. */ }
 setInterval(() => storage.dailyBackup(), 60 * 60 * 1000).unref();
+function openBrowser(port) {
+  const url = `http://localhost:${port}/`;
+  const windows = process.platform === "win32";
+  const executable = windows ? "rundll32.exe" : process.platform === "darwin" ? "open" : "xdg-open";
+  const child = spawn(executable, windows ? ["url.dll,FileProtocolHandler", url] : [url], { detached: true, stdio: "ignore" });
+  child.on("error", () => console.log(`Open ${url} in your browser.`));
+  child.unref();
+}
+
+const openOnStart = process.argv.includes("--open");
+server.on("error", async error => {
+  if (openOnStart && error.code === "EADDRINUSE") {
+    try {
+      const response = await fetch(`http://localhost:${PORT}/api/health`, { signal: AbortSignal.timeout(2000), redirect: "error" });
+      if (response.ok && (await response.json()).mode === "private-desktop") { openBrowser(PORT); return; }
+    } catch { /* Report the occupied port below. */ }
+  }
+  console.error(error.message);
+  process.exitCode = 1;
+});
 server.listen(PORT, HOST, () => {
-  console.log(`Prompt Keeper running at http://${HOST}:${server.address().port}`);
+  const port = server.address().port;
+  console.log(`Prompt Keeper running at http://${HOST === "::1" ? "[::1]" : HOST}:${port}`);
+  if (openOnStart) openBrowser(port);
 });

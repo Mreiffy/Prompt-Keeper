@@ -3,12 +3,13 @@ import { createRequire } from "node:module";
 import { mkdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import path from "node:path";
+import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { mutationHeaders, startTestServer } from "./helpers.mjs";
 
 const { chromium } = await import(process.env.PROMPT_KEEPER_PLAYWRIGHT_MODULE || "playwright");
 const require = createRequire(import.meta.url);
-const evidence = process.env.PROMPT_KEEPER_QA_DIR || "/tmp/prompt-keeper-qa";
+const evidence = process.env.PROMPT_KEEPER_QA_DIR || path.join(tmpdir(), "prompt-keeper-qa");
 await mkdir(evidence, { recursive: true });
 
 async function setup(t, options = {}) {
@@ -216,7 +217,7 @@ test("local builder and CLI integrations use previews, confirmation, and real HT
   await t.test("both shell commands copy with quoting intact", async () => {
     await page.fill("#cwdInput", "/tmp/a'b");
     await saveAfter(page, () => page.click("#copyCodexBtn")); const codex = await page.evaluate(() => navigator.clipboard.readText());
-    assert.match(codex, /codex exec/); assert.ok(codex.includes("'\"'\"'"));
+    assert.match(codex, /codex exec/); assert.ok(codex.includes(process.platform === "win32" ? "a''b" : "'\"'\"'"));
     await saveAfter(page, () => page.click("#copyClaudeBtn")); assert.match(await page.evaluate(() => navigator.clipboard.readText()), /claude --print/);
   });
   await t.test("builder can be previewed, cancelled, cleared, and applied", async () => {
@@ -585,4 +586,88 @@ test("native library handoff refreshes new prompts after a prior launcher select
   assert.equal(response.status, 200);
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("promptKeeperLibraryShown", { detail: { promptId: "native-new" } })));
   await textIncludes(page, "#useTitle", "New native handoff");
+});
+
+test("appearance follows the system or a saved override across windows", async t => {
+  const { context, page, server } = await setup(t, { audit: true });
+  const scheme = (tab, name) => tab.waitForFunction(value => document.documentElement.dataset.theme === value, name);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await scheme(page, "dark");
+  const launcher = await context.newPage();
+  await launcher.goto(server.base + "/?launcher=1");
+  await page.click("#settingsBtn");
+  assert.equal(await page.getByLabel("Appearance").inputValue(), "system");
+  await page.selectOption("#appearanceMode", "day"); await scheme(page, "day"); await scheme(launcher, "day");
+  await page.selectOption("#appearanceMode", "dark"); await scheme(launcher, "dark");
+  await page.emulateMedia({ colorScheme: "light" }); await page.reload(); await scheme(page, "dark");
+  await page.screenshot({ path: path.join(evidence, "01-dark-library.png") });
+  await page.click("#settingsBtn");
+  assert.equal(await page.getByLabel("Appearance").inputValue(), "dark");
+  await page.screenshot({ path: path.join(evidence, "02-dark-settings.png") });
+  await page.addScriptTag({ path: process.env.PROMPT_KEEPER_AXE_PATH || require.resolve("axe-core/axe.min.js") });
+  assert.deepEqual(await page.evaluate(async () => (await axe.run({ runOnly: ["color-contrast", "label"] })).violations.map(v => v.id)), []);
+  await page.selectOption("#appearanceMode", "system"); await scheme(page, "day");
+  await page.emulateMedia({ colorScheme: "dark" }); await scheme(page, "dark");
+});
+
+test("private password vault locks, persists, and stays out of regular data", async t => {
+  const { page, server, errors } = await setup(t, { audit: true });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const secret = "a long test password", name = "Unlisted vault entry", body = "Confidential text for this isolated fixture.";
+  await page.click("#privatePromptsBtn");
+  await page.fill("#vaultSecret", secret); await page.fill("#vaultConfirm", "different value");
+  await page.click("#vaultSubmit"); await textIncludes(page, "#vaultStatus", "must match");
+  await page.fill("#vaultConfirm", secret); await page.click("#vaultSubmit");
+  await page.click("#vaultNew"); await page.fill("#vaultTitle", name); await page.fill("#vaultContent", body);
+  await page.getByRole("button", { name: "Save private prompt" }).click();
+  await page.locator("#vaultList button").waitFor();
+  await page.click("#vaultList button"); assert.equal(await page.inputValue("#vaultContent"), body);
+  await page.fill("#vaultContent", body + " Updated."); await page.getByRole("button", { name: "Save private prompt" }).click();
+  await textIncludes(page, "#vaultStatus", "saved");
+  await page.click("#vaultLock");
+  assert.equal(await page.inputValue("#vaultContent"), ""); assert.equal(await page.locator("#vaultList").textContent(), "");
+  await page.reload();
+  await page.fill("#searchInput", name); assert.equal(await page.locator(".prompt-card").count(), 0);
+  const record = await (await fetch(server.base + "/api/vault")).json();
+  const state = await server.state();
+  for (const str of [name, body, secret]) {
+    assert.ok(!JSON.stringify(state).includes(str)); assert.ok(!JSON.stringify(record).includes(str));
+    assert.ok(!(await readFile(path.join(server.data, "private.sqlite"))).includes(Buffer.from(str)));
+    assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes(str));
+  }
+  const backup = await (await fetch(server.base + "/api/backups", { method: "POST", headers: mutationHeaders(state), body: "{}" })).json();
+  const { gunzipSync } = await import("node:zlib");
+  assert.ok(!gunzipSync(await readFile(path.join(server.data, "backups", backup.backup.id))).toString().includes(name));
+  await page.click("#privatePromptsBtn"); await page.fill("#vaultSecret", "incorrect password"); await page.click("#vaultSubmit");
+  await textIncludes(page, "#vaultStatus", "Could not unlock"); assert.equal(await page.locator("#vaultWorkspace").isVisible(), false);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: path.join(evidence, "03-mobile-locked-vault.png") });
+  await page.addScriptTag({ path: process.env.PROMPT_KEEPER_AXE_PATH || require.resolve("axe-core/axe.min.js") });
+  assert.deepEqual(await page.evaluate(async () => (await axe.run({runOnly: ["color-contrast", "label"]})).violations.map(v => v.id)), []);
+  await page.fill("#vaultSecret", secret); await page.click("#vaultSubmit"); await page.click("#vaultList button");
+  assert.equal(await page.inputValue("#vaultContent"), body + " Updated.");
+  await page.screenshot({ path: path.join(evidence, "04-mobile-private-editor.png") });
+  await page.clock.install(); await page.click("#vaultTitle"); await page.clock.fastForward(300001);
+  assert.equal(await page.locator("#vaultDialog").isVisible(), false); assert.equal(await page.inputValue("#vaultContent"), "");
+  assert.deepEqual(errors, []);
+});
+
+test("PIN vault supports a user-verified platform passkey and PIN fallback", async t => {
+  const { context, page, server } = await setup(t);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
+    protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal",
+    hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true, hasHmacSecret: true,
+  } });
+  await page.goto(server.base.replace("127.0.0.1", "localhost"));
+  await page.click("#privatePromptsBtn"); await page.selectOption("#vaultMethod", "pin");
+  await page.fill("#vaultSecret","14725836"); await page.fill("#vaultConfirm","14725836"); await page.click("#vaultSubmit");
+  await page.click("#vaultDeviceSetup"); await textIncludes(page, "#vaultStatus", "Device unlock enabled");
+  await page.click("#vaultLock"); await page.click("#privatePromptsBtn"); await page.click("#vaultDeviceUnlock");
+  await page.locator("#vaultWorkspace").waitFor();
+  await page.click("#vaultDeviceSetup"); await textIncludes(page, "#vaultStatus", "disabled");
+  await page.click("#vaultLock"); await page.click("#privatePromptsBtn"); await page.locator("#vaultSecret").waitFor();
+  assert.equal(await page.locator("#vaultDeviceUnlock").isVisible(), false);
+  await page.fill("#vaultSecret", "14725836"); await page.click("#vaultSubmit"); await page.locator("#vaultWorkspace").waitFor();
 });

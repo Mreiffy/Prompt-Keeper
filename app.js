@@ -1,3 +1,6 @@
+import { extractVariables, fillVariables } from "./template.js";
+import { setupVault } from "./vault.js";
+
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => Array.from(document.querySelectorAll(selector));
 
@@ -434,19 +437,8 @@ function relativeDate(value) {
   return date.toLocaleDateString();
 }
 
-// Square brackets require an uppercase name so normal prose and Markdown links stay literal.
-const PLACEHOLDER = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}|\[([A-Z][A-Z0-9_. -]*(?:['’][sS])?)\](?!\()/g;
-function variableKey(name) { return name.trim().replace(/['’][sS]$/, "").toLowerCase().replace(/\s+/g, "_"); }
-function extractVariables(content) {
-  return [...new Set([...String(content).matchAll(PLACEHOLDER)].map((m) => variableKey(m[1] || m[2])))];
-}
 function renderedPrompt() {
-  const prompt = selectedPrompt();
-  if (!prompt) return "";
-  return prompt.content.replace(PLACEHOLDER, (match, curly, square) => {
-    const value = state.variables[variableKey(curly || square)];
-    return value?.trim() ? value + (square && /['’][sS]$/.test(square) ? "'s" : "") : match;
-  });
+  return fillVariables(selectedPrompt()?.content || "", state.variables);
 }
 function missingVariables() {
   return extractVariables(selectedPrompt()?.content || "").filter((name) => !state.variables[name]?.trim());
@@ -496,6 +488,10 @@ function heredocCommand(tool) {
   const cwd = state.cwd || state.meta.defaultCwd || ".";
   const cd = `cd ${shellSingleQuote(cwd)}`;
   const command = tool === "claude-print" ? "claude --print" : "codex exec --skip-git-repo-check -";
+  if (state.meta.platform === "win32") {
+    const quote = text => "'" + text.replace(/['\u2018-\u201b]/g, "$&$&") + "'";
+    return `& {\n  Set-Location -LiteralPath ${quote(cwd)} -ErrorAction Stop\n  $OutputEncoding = [Text.UTF8Encoding]::new($false)\n  ${quote(prompt)} | ${command}\n}`;
+  }
   const marker = heredocMarker(prompt);
   return `${cd} && cat <<'${marker}' | ${command}\n${prompt}\n${marker}`;
 }
@@ -731,16 +727,14 @@ function openLauncher() {
 }
 
 function closeLauncher() {
-  if (LAUNCHER_MODE && window.webkit?.messageHandlers?.promptKeeper) nativeMessage({ type: "dismiss" });
+  if (!$("#launcherInsertBtn").hidden) document.dispatchEvent(new Event("promptKeeperPickerClose"));
+  else if (LAUNCHER_MODE && window.webkit?.messageHandlers?.promptKeeper) nativeMessage({ type: "dismiss" });
   else if (LAUNCHER_MODE) { location.href = "/"; }
   else $("#launcherDialog").close();
 }
 
 function launcherText(prompt) {
-  return prompt.content.replace(PLACEHOLDER, (match, curly, square) => {
-    const key = variableKey(curly || square), value = state.launcherValues[key]?.trim();
-    return value ? `${value}${square && /['’][sS]$/.test(square) ? "'s" : ""}` : match;
-  });
+  return fillVariables(prompt.content, state.launcherValues, true);
 }
 
 function updateLauncherPreview() {
@@ -750,6 +744,8 @@ function updateLauncherPreview() {
   const missing = extractVariables(prompt.content).filter(key => !state.launcherValues[key]?.trim());
   $("#launcherMissing").textContent = missing.length ? `${missing.length} input${missing.length === 1 ? "" : "s"} to fill` : "Ready to copy";
   $("#launcherCopyBtn").disabled = Boolean(missing.length) || !prompt.content.trim() || state.launcherBusy;
+  $("#launcherInsertBtn").disabled = $("#launcherCopyBtn").disabled;
+  if (!missing.length && !$("#launcherInsertBtn").hidden) $("#launcherMissing").textContent = "Ready to insert";
 }
 
 function selectLauncherPrompt(id) {
@@ -760,7 +756,35 @@ function selectLauncherPrompt(id) {
   $("#launcherPromptTitle").textContent = prompt.title; $("#launcherPromptCollection").textContent = prompt.collection;
   $("#launcherVariables").innerHTML = extractVariables(prompt.content).map(key => `<label class="variable-field"><span>${escapeHtml(key.replaceAll("_", " ").replace(/^./, letter => letter.toUpperCase()))}</span><input data-launcher-var="${escapeHtml(key)}" autocomplete="off" /></label>`).join("");
   updateLauncherPreview();
-  ($("#launcherVariables input") || $("#launcherCopyBtn")).focus();
+  ($("#launcherVariables input") || (!$("#launcherInsertBtn").hidden ? $("#launcherInsertBtn") : $("#launcherCopyBtn"))).focus();
+}
+
+async function insertLauncherPrompt() {
+  const prompt = state.prompts.find(item => item.id === state.launcherId && !item.deletedAt);
+  const button = $("#launcherInsertBtn");
+  if (!prompt || button.hidden || button.disabled) return;
+  state.launcherBusy = true;
+  updateLauncherPreview();
+  try {
+    const ok = await new Promise(resolve => {
+      const id = crypto.randomUUID();
+      const finish = result => { clearTimeout(timer); document.removeEventListener("promptKeeperInsertResult", receive); resolve(result); };
+      const timer = setTimeout(() => finish(false), 5000);
+      const receive = event => {
+        const result = JSON.parse(event.detail);
+        if (result.id === id) finish(result.ok);
+      };
+      document.addEventListener("promptKeeperInsertResult", receive);
+      document.dispatchEvent(new CustomEvent("promptKeeperInsert", { detail: JSON.stringify({ id, text: launcherText(prompt) }) }));
+    });
+    if (!ok) {
+      $("#launcherMissing").textContent = "Click the message box in your chat and try again, or use Copy prompt.";
+      return;
+    }
+    markPromptUsed(prompt.id);
+    await saveStore();
+    document.dispatchEvent(new Event("promptKeeperPickerClose"));
+  } finally { state.launcherBusy = false; button.disabled = $("#launcherCopyBtn").disabled = false; }
 }
 
 async function copyLauncherPrompt() {
@@ -1962,6 +1986,18 @@ els.settingsBtn.addEventListener("click", () => {
   els.settingsTools.textContent = [state.meta.tools?.codexExec ? "Codex available" : "Codex not found", state.meta.tools?.claudePrint ? "Claude available" : "Claude not found"].join(" / ");
   els.settingsDialog.showModal();
 });
+$("#copyMcpConfig").addEventListener("click", async () => {
+  try {
+    const response = await fetch("/api/mcp-config");
+    if (!response.ok) throw new Error();
+    const copied = await copyText(JSON.stringify(await response.json(), null, 2), "MCP config");
+    $("#connectStatus").textContent = copied ? "Copied. Add this server to your agent’s MCP configuration." : "Could not copy the configuration.";
+  } catch { $("#connectStatus").textContent = "Could not load the configuration. Try again."; }
+});
+if (window.webkit?.messageHandlers?.promptKeeper) {
+  $("#showExtension").hidden = false;
+  $("#showExtension").addEventListener("click", () => nativeMessage({ type: "showExtension" }));
+}
 els.settingsCloseBtn.addEventListener("click", () => els.settingsDialog.close());
 $("#quickLaunchBtn").addEventListener("click", openLauncher);
 $("#launcherCloseBtn").addEventListener("click", closeLauncher);
@@ -1984,8 +2020,23 @@ $("#launcherResults").addEventListener("click", event => { const result = event.
 $("#launcherBackBtn").addEventListener("click", () => { state.launcherId = ""; $("#launcherSearchView").hidden = false; $("#launcherPromptView").hidden = true; renderLauncherResults(); $("#launcherSearch").focus(); });
 $("#launcherVariables").addEventListener("input", event => { if (event.target.dataset.launcherVar) { state.launcherValues[event.target.dataset.launcherVar] = event.target.value; updateLauncherPreview(); } });
 $("#launcherCopyBtn").addEventListener("click", copyLauncherPrompt);
+$("#launcherInsertBtn").addEventListener("click", insertLauncherPrompt);
+if (LAUNCHER_MODE && new URLSearchParams(location.search).has("insert")) {
+  document.addEventListener("promptKeeperInsertReady", () => {
+    $("#launcherInsertBtn").hidden = false;
+    $("#launcherCopyBtn").classList.remove("primary");
+    $("#launcherLibraryBtn").hidden = true;
+  }, { once: true });
+  document.dispatchEvent(new Event("promptKeeperCheckInsert"));
+}
 $("#launcherDialog").addEventListener("cancel", event => { if (LAUNCHER_MODE) { event.preventDefault(); closeLauncher(); } });
-$("#launcherDialog").addEventListener("keydown", event => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); void copyLauncherPrompt(); } });
+$("#launcherDialog").addEventListener("keydown", event => {
+  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+    event.preventDefault();
+    if ($("#launcherInsertBtn").hidden) void copyLauncherPrompt();
+    else void insertLauncherPrompt();
+  }
+});
 window.addEventListener("promptKeeperLauncherShown", () => {
   if (!state.loaded) return;
   if (!$("#launcherDialog").open) openLauncher();
@@ -2430,4 +2481,5 @@ function showLoadError(error) {
     if (!$("#launcherDialog").open) $("#launcherDialog").showModal();
   }
 }
+setupVault({ copyText, confirmAction });
 loadStore().then(() => { if (LAUNCHER_MODE) openLauncher(); }).catch(showLoadError);

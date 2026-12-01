@@ -39,7 +39,7 @@ test("legacy migration preserves bytes and dates, reopens, and keeps revisions i
   const initial = storage.read();
   assert.deepEqual(initial.store.prompts, [prompt]);
   assert.equal(await readFile(path.join(dir, "prompts.json"), "utf8"), legacy);
-  assert.equal((await stat(storage.file)).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal((await stat(storage.file)).mode & 0o777, 0o600);
   assert.equal(storage.listBackups().filter(b => b.reason === "migration").length, 1);
   const changed = clone(initial.store);
   changed.prompts[0].versions[0].content = "attempted overwrite";

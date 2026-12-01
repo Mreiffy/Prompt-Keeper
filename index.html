@@ -4,6 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#f8fafb" />
+  <meta name="color-scheme" content="light dark" />
+  <script src="./appearance.js"></script>
   <title>Prompt Keeper</title>
   <link rel="icon" href="./icon.svg?v=2" type="image/svg+xml" />
   <link rel="stylesheet" href="./styles.css" />
@@ -24,7 +26,7 @@
     <div id="recoveryBanner" class="recovery-banner" role="alert" hidden><i data-lucide="shield-alert"></i><p id="recoveryMessage"></p><div class="inline-actions"><button id="recoverDraftBtn" class="mini-btn" hidden>Restore draft</button><button id="downloadDraftBtn" class="mini-btn">Download my edits</button><button id="reloadStoreBtn" class="mini-btn">Reload library</button></div></div>
     <main class="workspace">
       <aside class="tag-panel" aria-label="Library navigation">
-        <div class="nav-caption">Workspace</div><nav id="viewFilters" class="filter-list" aria-label="Prompt views"></nav>
+        <div class="nav-caption">Workspace</div><nav class="filter-list" aria-label="Prompt views"><div id="viewFilters"></div><button id="privatePromptsBtn" class="filter-btn" type="button"><span class="filter-label"><i data-lucide="lock-keyhole"></i>Private prompts</span></button></nav>
         <details id="packFilterGroup" class="filter-group" open><summary><span>Collections</span><span id="packFilterSummary" class="filter-summary-count"></span><i data-lucide="chevron-down"></i></summary><div class="filter-group-actions"><button id="clearCollectionBtn" class="mini-btn" type="button">Show all</button></div><div id="collectionFilters" class="tag-list"></div></details>
         <details id="tagFilterGroup" class="filter-group"><summary><span>Tags</span><span id="tagFilterSummary" class="filter-summary-count"></span><i data-lucide="chevron-down"></i></summary><div class="filter-group-actions"><button id="clearTagsBtn" class="mini-btn" type="button">Clear tags</button></div><div id="tagFilters" class="tag-list"></div></details>
         <div class="sidebar-footer"><span class="storage-dot"></span><span>Stored on this device</span><i data-lucide="lock-keyhole"></i></div>
@@ -76,10 +78,53 @@
       </section>
     </main>
   </div>
+  <dialog id="vaultDialog" aria-labelledby="vaultHeading">
+    <div class="dialog-heading">
+      <h2 id="vaultHeading"><i data-lucide="lock-keyhole" aria-hidden="true"></i> Private prompts</h2>
+      <button id="vaultClose" type="button" class="icon-btn" aria-label="Close private prompts"><i data-lucide="x"></i></button>
+    </div>
+    <fieldset id="vaultControls">
+      <form id="vaultAuth" method="dialog" class="vault-form" hidden>
+        <p id="vaultIntro" class="muted"></p>
+        <label id="vaultMethodRow" class="field"><span class="field-label">Protect with</span>
+          <select id="vaultMethod" class="settings-select"><option value="password">Password</option><option value="pin">PIN</option></select>
+        </label>
+        <label class="field"><span id="vaultSecretLabel" class="field-label">Password</span>
+          <input id="vaultSecret" type="password" required maxlength="512" aria-describedby="vaultHint" />
+        </label>
+        <p id="vaultHint" class="muted"></p>
+        <label id="vaultConfirmRow" class="field" hidden><span id="vaultConfirmLabel" class="field-label">Confirm password</span>
+          <input id="vaultConfirm" type="password" autocomplete="new-password" maxlength="512" />
+        </label>
+        <div class="vault-actions"><button id="vaultSubmit" class="btn primary" type="submit">Unlock</button>
+          <button id="vaultDeviceUnlock" class="btn" type="button" hidden>Unlock with device</button></div>
+      </form>
+      <section id="vaultWorkspace" hidden>
+        <div class="section-head"><h3 id="vaultListHeading">Saved prompts</h3>
+          <button id="vaultNew" class="btn small" type="button"><i data-lucide="plus"></i>New private prompt</button></div>
+        <p id="vaultEmpty" class="muted">No private prompts yet.</p>
+        <div id="vaultList" role="group" aria-labelledby="vaultListHeading"></div>
+        <form id="vaultEditor" method="dialog" class="vault-form" hidden>
+          <label class="field"><span class="field-label">Name</span><input id="vaultTitle" required maxlength="180" autocomplete="off" spellcheck="false" /></label>
+          <label class="field"><span class="field-label">Prompt</span><textarea id="vaultContent" required maxlength="200000" rows="6" autocomplete="off" spellcheck="false"></textarea></label>
+          <div class="vault-actions"><button class="btn primary" type="submit">Save private prompt</button>
+            <button id="vaultCopy" class="btn" type="button">Copy</button>
+            <button id="vaultDelete" class="mini-btn danger" type="button" hidden>Delete</button></div>
+        </form>
+        <div class="vault-footer">
+          <p class="muted">Locks when closed or after five minutes of inactivity.</p>
+          <div class="vault-actions"><button id="vaultLock" class="btn small" type="button"><i data-lucide="lock"></i>Lock now</button>
+            <button id="vaultDeviceSetup" class="mini-btn" type="button" hidden>Enable device unlock</button>
+            <a id="vaultLocalhost" class="mini-btn" hidden>Open on localhost for device unlock</a></div>
+        </div>
+      </section>
+    </fieldset>
+    <p id="vaultStatus" class="muted" role="status" aria-live="polite"></p>
+  </dialog>
   <dialog id="launcherDialog" aria-labelledby="launcherHeading">
     <div class="launcher-top"><h2 id="launcherHeading">Quick launcher</h2><button id="launcherLibraryBtn" class="icon-btn" title="Open library" aria-label="Open library"><i data-lucide="panel-left"></i></button><button id="launcherCloseBtn" class="icon-btn" title="Close launcher" aria-label="Close launcher"><i data-lucide="x"></i></button></div>
     <div id="launcherSearchView"><div class="launcher-search"><i data-lucide="search"></i><input id="launcherSearch" type="search" placeholder="Find a prompt…" aria-label="Find a prompt" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="launcherResults" autocomplete="off" /></div><p id="launcherStatus" class="launcher-status" role="status"></p><div id="launcherResults" role="listbox" aria-label="Matching prompts"></div></div>
-    <section id="launcherPromptView" hidden><div class="launcher-prompt-heading"><button id="launcherBackBtn" class="icon-btn" title="Back to results" aria-label="Back to results"><i data-lucide="arrow-left"></i></button><div><h3 id="launcherPromptTitle"></h3><p id="launcherPromptCollection" class="muted"></p></div></div><div id="launcherVariables" class="variable-fields"></div><pre id="launcherPreview" class="diff-text"></pre><div class="launcher-copy-footer"><p id="launcherMissing" class="muted" role="status"></p><button id="launcherCopyBtn" class="btn primary"><i data-lucide="copy"></i><span>Copy prompt</span></button></div></section>
+    <section id="launcherPromptView" hidden><div class="launcher-prompt-heading"><button id="launcherBackBtn" class="icon-btn" title="Back to results" aria-label="Back to results"><i data-lucide="arrow-left"></i></button><div><h3 id="launcherPromptTitle"></h3><p id="launcherPromptCollection" class="muted"></p></div></div><div id="launcherVariables" class="variable-fields"></div><pre id="launcherPreview" class="diff-text"></pre><div class="launcher-copy-footer"><p id="launcherMissing" class="muted" role="status"></p><button id="launcherCopyBtn" class="btn primary"><i data-lucide="copy"></i><span>Copy prompt</span></button><button id="launcherInsertBtn" class="btn primary" type="button" hidden><i data-lucide="text-cursor-input"></i>Insert in chat</button></div></section>
   </dialog>
   <dialog id="backupsDialog" aria-labelledby="backupsHeading"><div class="dialog-heading"><div><h2 id="backupsHeading">Backups</h2><p id="backupsStatus" class="muted" role="status"></p></div><button id="backupsCloseBtn" class="icon-btn" title="Close backups" aria-label="Close backups"><i data-lucide="x"></i></button></div><div id="backupsListView"><div class="backup-toolbar"><button id="backupNowBtn" class="btn ghost small"><i data-lucide="archive"></i>Back up now</button><button id="refreshBackupsBtn" class="icon-btn" title="Refresh backups" aria-label="Refresh backups"><i data-lucide="refresh-cw"></i></button></div><div id="backupsList" class="backup-list"></div></div><section id="backupReviewView" hidden><h3 id="backupReviewTitle"></h3><p id="backupReviewSummary" class="muted"></p><div id="backupReviewPrompts" class="backup-review-prompts"></div><p id="backupRestoreSafety" class="muted">Your current library will be backed up first. Newer prompts will stay in Trash.</p><div class="dialog-footer"><button id="backupReviewBackBtn" class="btn ghost">Back</button><button id="restoreBackupBtn" class="btn primary"><i data-lucide="archive-restore"></i>Restore backup</button></div></section></dialog>
   <dialog id="captureDialog" aria-labelledby="captureHeading"><form id="captureForm"><div class="dialog-heading"><h2 id="captureHeading">New prompt</h2><button id="captureCancelBtn" class="icon-btn" type="button" title="Close" aria-label="Close"><i data-lucide="x"></i></button></div><div class="field"><label class="field-label" for="captureTitle">Name</label><input id="captureTitle" required maxlength="180" placeholder="e.g. Research a company" /></div><div class="field"><label class="field-label" for="captureContent">Prompt</label><textarea id="captureContent" required maxlength="200000" rows="8" placeholder="Write or paste your prompt..."></textarea></div><div class="dialog-footer"><button class="btn primary" type="submit"><i data-lucide="plus"></i>Create prompt</button></div></form></dialog>
@@ -94,7 +139,17 @@
     <div class="dialog-footer"><p id="compareSafety" class="muted">Your current version will be kept in history.</p><button id="compareCancelBtn" class="btn ghost" type="button">Cancel</button><button id="compareRestoreBtn" class="btn primary" type="button"><i data-lucide="rotate-ccw"></i>Restore revision</button></div>
   </dialog>
   <dialog id="confirmDialog" aria-labelledby="confirmHeading"><div class="dialog-heading"><h2 id="confirmHeading"></h2></div><p id="confirmMessage" class="confirm-message"></p><div class="dialog-footer"><button id="confirmCancelBtn" class="btn ghost">Cancel</button><button id="confirmAcceptBtn" class="btn primary">Continue</button></div></dialog>
-  <dialog id="settingsDialog" aria-labelledby="settingsHeading"><div class="dialog-heading"><h2 id="settingsHeading">Workspace settings</h2><button id="settingsCloseBtn" class="icon-btn" title="Close settings" aria-label="Close settings"><i data-lucide="x"></i></button></div><div class="settings-section"><div class="settings-row"><div><h3>Storage</h3><p>Private, on this device</p></div><span class="status-badge"><span class="storage-dot"></span>Local</span></div><div class="settings-row"><div><h3>Library backup</h3><p id="settingsLibraryCount"></p></div><div class="inline-actions"><button id="openBackupsBtn" class="btn ghost small"><i data-lucide="history"></i>Backups</button><button id="importBtn" class="btn ghost small"><i data-lucide="upload"></i>Import</button><button id="exportBtn" class="btn ghost small"><i data-lucide="download"></i>Export</button></div></div><input id="importFile" type="file" accept="application/json,.json" hidden /><div class="settings-row"><div><h3>Local tools</h3><p id="settingsTools"></p></div><i data-lucide="terminal"></i></div></div></dialog>
+  <dialog id="settingsDialog" aria-labelledby="settingsHeading"><div class="dialog-heading"><h2 id="settingsHeading">Workspace settings</h2><button id="settingsCloseBtn" class="icon-btn" title="Close settings" aria-label="Close settings"><i data-lucide="x"></i></button></div><div class="settings-section">
+    <div class="settings-row">
+      <label class="field-label" for="appearanceMode">Appearance</label>
+      <select id="appearanceMode" class="settings-select">
+        <option value="system">System</option>
+        <option value="day">Day</option>
+        <option value="dark">Dark</option>
+      </select>
+    </div>
+    <div class="settings-row"><div><h3>Storage</h3><p>Private, on this device</p></div><span class="status-badge"><span class="storage-dot"></span>Local</span></div><div class="settings-row"><div><h3>Library backup</h3><p id="settingsLibraryCount"></p></div><div class="inline-actions"><button id="openBackupsBtn" class="btn ghost small"><i data-lucide="history"></i>Backups</button><button id="importBtn" class="btn ghost small"><i data-lucide="upload"></i>Import</button><button id="exportBtn" class="btn ghost small"><i data-lucide="download"></i>Export</button></div></div><input id="importFile" type="file" accept="application/json,.json" hidden /><div class="settings-row integrations-row"><div><h3>Chat integrations</h3><p id="connectStatus" role="status">Use regular prompts in agents and chat apps.</p></div><div class="inline-actions"><button id="copyMcpConfig" type="button" class="btn ghost small">Copy MCP config</button><button id="showExtension" type="button" class="btn small" hidden>Extension folder</button><a class="mini-btn" href="https://github.com/Mreiffy/Prompt-Keeper#use-prompts-in-chat" target="_blank" rel="noreferrer">Setup guide</a></div></div>
+    <div class="settings-row"><div><h3>Local tools</h3><p id="settingsTools"></p></div><i data-lucide="terminal"></i></div></div></dialog>
   <div id="toast" class="toast" role="status" hidden><i data-lucide="check-circle-2"></i><span id="toastMessage"></span><button id="toastAction" type="button" hidden>Undo</button></div>
   <script src="./vendor/lucide.min.js"></script><script src="./vendor/diff-9.0.0.min.js"></script><script type="module" src="./app.js"></script>
 </body>
