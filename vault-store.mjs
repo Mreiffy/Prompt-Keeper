@@ -1,27 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { validVault } from "./vault-format.js";
+export { validVault };
 
 const emptyRevision = '"empty"';
-
-function encoded(value, bytes) {
-  if (typeof value !== "string" || !value.length || value.length % 4 !== 0) return false;
-  const decoded = Buffer.from(value, "base64");
-  return decoded.toString("base64") === value && (bytes === undefined ? decoded.length >= 16 : decoded.length === bytes);
-}
-
-function sealed(value, bytes) {
-  return value && encoded(value.iv, 12) && encoded(value.ciphertext, bytes) &&
-    Object.keys(value).every(key => key === "iv" || key === "ciphertext");
-}
-
-export function validVault(vault) {
-  return vault?.version === 1 && typeof vault.id === "string" &&
-    /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(vault.id) &&
-    ["password", "pin"].includes(vault.method) && encoded(vault.salt, 16) &&
-    sealed(vault.wrappedKey, 48) && sealed(vault.contents) &&
-    Object.keys(vault).every(key => ["version", "id", "method", "salt", "wrappedKey", "contents"].includes(key));
-}
 
 function openVaultFile(file) {
   const db = new DatabaseSync(file);

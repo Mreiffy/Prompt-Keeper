@@ -58,6 +58,7 @@ test("prompt lifecycle, editing, history, favorites, and reversible Trash", asyn
     assert.equal(await page.inputValue("#captureTitle"), "Kept capture draft");
     await page.click("#captureCancelBtn");
     await createPrompt(page, "Reusable prompt", "Explain {{topic}} to [AUDIENCE].");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "var-topic");
     await page.reload(); await page.waitForSelector("#useTitle");
     assert.equal(await page.locator("#useTitle").innerText(), "Reusable prompt");
   });
@@ -672,4 +673,131 @@ test("PIN vault supports a user-verified platform passkey and PIN fallback", asy
   await page.fill("#vaultSecret", "14725836"); await page.click("#vaultSubmit"); await page.locator("#vaultWorkspace").waitFor();
   await page.evaluate(() => window.dispatchEvent(new Event("promptKeeperLockPrivate")));
   assert.equal(await page.locator("#vaultDialog").isVisible(), false);
+});
+
+test("plain prompts focus Copy and both chat setup entry points use the selected prompt", async t => {
+  const { page } = await setup(t);
+  await createPrompt(page, "Meeting brief", "Summarize the meeting.");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "copyPromptBtn");
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.click("#useInChat");
+  await textIncludes(page, "#chatTryPrompt", "Meeting brief");
+  await page.click("#copyMcpConfig");
+  await textIncludes(page, "#connectStatus", "Copied.");
+  const config = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+  assert.ok(config.mcpServers["prompt-keeper"]);
+  assert.equal(await page.locator("#chatDialog").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "useInChat");
+  await page.click("#settingsBtn"); await page.click("#chatSettings"); await page.click("#chatClose");
+  assert.equal(await page.locator("#settingsDialog").isVisible(), true);
+});
+
+test("encrypted private drafts survive idle lock, immediate native lock and reload", async t => {
+  const { page, server, errors } = await setup(t);
+  const password = "keep this test private", original = "The original sentence.", edited = original + " Add the new sentence.";
+  const unlock = async () => {
+    await page.click("#privatePromptsBtn"); await page.fill("#vaultSecret", password); await page.click("#vaultSubmit");
+    await page.locator("#vaultWorkspace").waitFor();
+  };
+  await page.click("#privatePromptsBtn"); await page.fill("#vaultSecret", password);
+  await page.fill("#vaultConfirm", password); await page.click("#vaultSubmit");
+  await page.click("#vaultNew"); await page.fill("#vaultTitle", "Planning notes");
+  await page.fill("#vaultContent", original); await page.getByRole("button", {name: "Save private prompt"}).click();
+  await page.click("#vaultList button"); await page.clock.install();
+  await page.fill("#vaultContent", edited);
+  assert.doesNotMatch(await page.locator("#vaultStatus").innerText(), /Private prompt saved/);
+  await textIncludes(page, "#vaultStatus", "Encrypted draft saved");
+  assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes(edited));
+  assert.ok(!JSON.stringify(await (await fetch(server.base + "/api/vault")).json()).includes(edited));
+  await page.clock.fastForward(300001);
+  assert.equal(await page.locator("#vaultDialog").isVisible(), false);
+  assert.equal(await page.inputValue("#vaultContent"), "");
+  await unlock(); await textIncludes(page, "#vaultStatus", "Recovered");
+  assert.equal(await page.inputValue("#vaultContent"), edited);
+  await page.getByRole("button", {name: "Save private prompt"}).click();
+  await page.click("#vaultNew"); await page.fill("#vaultContent", "An unfinished prompt without a name.");
+  await page.evaluate(() => window.dispatchEvent(new Event("promptKeeperLockPrivate")));
+  await page.reload(); await unlock();
+  await textIncludes(page, "#vaultStatus", "Recovered");
+  assert.equal(await page.inputValue("#vaultContent"), "An unfinished prompt without a name.");
+  await page.click("#vaultDiscard"); await page.click("#confirmAcceptBtn");
+  await page.click("#vaultLock"); await unlock();
+  assert.equal(await page.locator("#vaultEditor").isVisible(), false);
+  await page.click("#vaultList button"); assert.equal(await page.inputValue("#vaultContent"), edited);
+  assert.deepEqual(errors, []);
+});
+
+test("encrypted backup verifies its password, merges without overwriting, and restores on a fresh device", async t => {
+  const { page, server, context } = await setup(t);
+  const secret = "encrypted backup example", first = "Earlier private text", latest = "Latest private text";
+  await page.click("#privatePromptsBtn"); await page.fill("#vaultSecret", secret); await page.fill("#vaultConfirm", secret);
+  await page.click("#vaultSubmit"); await page.click("#vaultNew"); await page.fill("#vaultTitle", "Private review");
+  await page.fill("#vaultContent", first); await page.getByRole("button", {name:"Save private prompt"}).click();
+  await page.click("#vaultBackupOptions summary");
+  const downloading = page.waitForEvent("download"); await page.click("#vaultBackup");
+  const download = await downloading;
+  const buffer = await readFile(await download.path());
+  const exported = JSON.parse(buffer);
+  assert.match(download.suggestedFilename(), /^prompt-keeper-private-.*\.json$/);
+  assert.equal(exported.format, "prompt-keeper-private-vault");
+  for (const value of [secret, first, "Private review"]) assert.ok(!buffer.toString().includes(value));
+  const file = {name:"vault.json",mimeType:"application/json",buffer};
+  const pick = async (p, selector, backup = file) => {
+    const choosing = p.waitForEvent("filechooser"); await p.click(selector); await (await choosing).setFiles(backup);
+  };
+  await page.click("#vaultList button"); await page.fill("#vaultContent", latest);
+  await page.getByRole("button",{name:"Save private prompt"}).click();
+  await pick(page, "#vaultRestore", { ...file, buffer:Buffer.from('{"prompts":[]}') });
+  await textIncludes(page,"#vaultStatus","Choose an encrypted");
+  await pick(page, "#vaultRestore"); await page.fill("#vaultSecret","incorrect credential"); await page.click("#vaultSubmit");
+  await textIncludes(page,"#vaultStatus","original password or PIN"); await page.click("#vaultRestoreCancel");
+  assert.equal(await page.locator("#vaultList button").count(),1);
+  for (let attempt=0; attempt<2; attempt++) {
+    await pick(page,"#vaultRestore"); await page.fill("#vaultSecret",secret); await page.click("#vaultSubmit");
+    await textIncludes(page,"#vaultStatus",attempt ? "already here" : "Restored 1");
+    assert.equal(await page.locator("#vaultList button").count(),2);
+  }
+  await page.locator("#vaultList button").first().click(); assert.equal(await page.inputValue("#vaultContent"),latest);
+  await page.locator("#vaultList button").last().click(); assert.equal(await page.inputValue("#vaultContent"),first);
+
+  const other = await startTestServer(); t.after(() => other.stop());
+  const fresh = await context.newPage(); await fresh.goto(other.base); await fresh.click("#privatePromptsBtn");
+  const tampered = structuredClone(exported);
+  tampered.vault.contents.ciphertext = (tampered.vault.contents.ciphertext.startsWith("A") ? "B" : "A") + tampered.vault.contents.ciphertext.slice(1);
+  await pick(fresh,"#vaultRestoreEmpty",{...file,buffer:Buffer.from(JSON.stringify(tampered))});
+  await fresh.fill("#vaultSecret",secret); await fresh.click("#vaultSubmit"); await textIncludes(fresh,"#vaultStatus","verify");
+  assert.equal((await (await fetch(other.base+"/api/vault")).json()).vault,null);
+  await fresh.click("#vaultRestoreCancel"); await pick(fresh,"#vaultRestoreEmpty");
+  await fresh.fill("#vaultSecret",secret); await fresh.click("#vaultSubmit");
+  await fresh.click("#vaultList button"); assert.equal(await fresh.inputValue("#vaultContent"),first);
+  await fresh.click("#vaultLock"); await fresh.click("#privatePromptsBtn"); await fresh.fill("#vaultSecret",secret);
+  await fresh.click("#vaultSubmit"); await fresh.click("#vaultList button"); assert.equal(await fresh.inputValue("#vaultContent"),first);
+  assert.ok(!(await server.state()).store.prompts.some(p => p.title==="Private review"));
+});
+
+test("a conflicting private draft recovers as a separate prompt after another window saves", async t => {
+  const { page, context, server } = await setup(t);
+  const password = "two window test password";
+  await page.click("#privatePromptsBtn"); await page.fill("#vaultSecret", password); await page.fill("#vaultConfirm", password);
+  await page.click("#vaultSubmit"); await page.click("#vaultNew"); await page.fill("#vaultTitle", "Shared entry");
+  await page.fill("#vaultContent", "Original"); await page.getByRole("button", { name: "Save private prompt" }).click();
+  await page.click("#vaultList button");
+  const other = await context.newPage(); await other.goto(server.base);
+  const unlockOther = async () => {
+    await other.click("#privatePromptsBtn"); await other.fill("#vaultSecret", password); await other.click("#vaultSubmit");
+  };
+  await unlockOther(); await other.click("#vaultList button");
+  await other.fill("#vaultContent", "Second window’s version");
+  await page.fill("#vaultContent", "First window’s version"); await page.getByRole("button", { name: "Save private prompt" }).click();
+  await textIncludes(page, "#vaultStatus", "Private prompt saved");
+  await other.getByRole("button", { name: "Save private prompt" }).click();
+  await textIncludes(other, "#vaultStatus", "another window"); await other.click("#vaultLock"); await unlockOther();
+  await textIncludes(other, "#vaultStatus", "separate copy");
+  assert.equal(await other.inputValue("#vaultContent"), "Second window’s version");
+  await other.getByRole("button", { name: "Save private prompt" }).click();
+  await textIncludes(other, "#vaultStatus", "Private prompt saved");
+  assert.equal(await other.locator("#vaultList button").count(), 2);
+  await other.locator("#vaultList button").first().click(); assert.equal(await other.inputValue("#vaultContent"), "First window’s version");
+  await other.locator("#vaultList button").last().click(); assert.equal(await other.inputValue("#vaultContent"), "Second window’s version");
 });

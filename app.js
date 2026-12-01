@@ -1416,6 +1416,7 @@ function capturePrompt(event) {
   els.captureDialog.close();
   els.captureForm.reset();
   showMobileDetail();
+  (els.variableFields.querySelector("input") || els.copyPromptBtn).focus();
   showToast("Prompt created");
 }
 
@@ -1587,11 +1588,15 @@ async function copyPromptById(id) {
   else if (prompt.content.trim() && await copyText(prompt.content, "Prompt")) markPromptUsed(id);
 }
 
-async function downloadStore(prompts = state.prompts) {
-  const text = JSON.stringify({ version: 2, prompts }, null, 2);
+function downloadStore(prompts = state.prompts) {
+  return downloadJson({ version: 2, prompts }, "prompt-keeper");
+}
+
+async function downloadJson(data, prefix) {
+  const text = JSON.stringify(data, null, 2);
   const date = new Date();
   const localDate = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
-  const filename = `prompt-keeper-${localDate}.json`;
+  const filename = `${prefix}-${localDate}.json`;
   if (window.webkit?.messageHandlers?.promptKeeper) {
     return new Promise(resolve => {
       const requestId = crypto.randomUUID();
@@ -1982,10 +1987,20 @@ $("#mobileFiltersBtn").addEventListener("click", (event) => {
 });
 els.emptyNewBtn.addEventListener("click", createPrompt);
 els.settingsBtn.addEventListener("click", () => {
-  els.settingsLibraryCount.textContent = `${state.prompts.filter((p) => !p.deletedAt).length} prompts, including history. Trash is included in exports.`;
+  els.settingsLibraryCount.textContent = `${state.prompts.length} regular prompts, including Trash and history. Back up the vault in Private prompts.`;
   els.settingsTools.textContent = [state.meta.tools?.codexExec ? "Codex available" : "Codex not found", state.meta.tools?.claudePrint ? "Claude available" : "Claude not found"].join(" / ");
   els.settingsDialog.showModal();
 });
+function openChatSetup() {
+  const prompt = selectedPrompt();
+  $("#chatShortcut").textContent = state.meta.platform === "darwin" ? "Option+Shift+P" : "Alt+Shift+P";
+  $("#chatTryPrompt").textContent = prompt && !prompt.deletedAt ? `Find “${prompt.title}” and fill its inputs.` : "Choose a saved prompt and fill its inputs.";
+  $("#connectStatus").textContent = "";
+  $("#chatDialog").showModal();
+}
+$("#useInChat").addEventListener("click", openChatSetup);
+$("#chatSettings").addEventListener("click", openChatSetup);
+$("#chatClose").addEventListener("click", () => $("#chatDialog").close());
 $("#copyMcpConfig").addEventListener("click", async () => {
   try {
     const response = await fetch("/api/mcp-config");
@@ -2481,5 +2496,5 @@ function showLoadError(error) {
     if (!$("#launcherDialog").open) $("#launcherDialog").showModal();
   }
 }
-setupVault({ copyText, confirmAction });
+setupVault({ copyText, confirmAction, downloadJson });
 loadStore().then(() => { if (LAUNCHER_MODE) openLauncher(); }).catch(showLoadError);

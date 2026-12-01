@@ -38,7 +38,7 @@ const SECURITY_HEADERS = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
   "Cache-Control": "no-store",
 };
-const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/appearance.js", "/template.js", "/vault.js", "/vault-crypto.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
+const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/appearance.js", "/template.js", "/vault.js", "/vault-crypto.js", "/vault-format.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -432,7 +432,7 @@ async function handleApi(req, res, url) {
         const vault = JSON.parse(await readRequestBody(req));
         if (!validVault(vault)) throw new HttpError(422, "Invalid encrypted vault.");
         const revision = writeVault(file, vault, expected);
-        if (!revision) throw new HttpError(409, "Private prompts changed in another window. Copy any unsaved edits, then close and reopen Private prompts.");
+        if (!revision) throw new HttpError(409, "Private prompts changed in another window. Close and reopen the vault to recover your draft with the latest prompts.");
         sendJson(res, 200, { revision });
       } else throw new HttpError(405, "Method not allowed.");
       return;

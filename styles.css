@@ -419,7 +419,15 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 }
 .confirm-message { font-size: 13px; line-height: 1.8; color: var(--muted); white-space: pre-line; }
 .settings-section { display: grid; }
-.settings-row.integrations-row { flex-wrap: wrap; }
+.chat-option + .chat-option { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 18px; }
+.chat-option h3 { font-size: 14px; }
+.chat-option p { color: var(--secondary); font-size: 13px; line-height: 1.6; margin: 8px 0; }
+.chat-option p:empty { display: none; }
+.chat-option kbd { white-space: nowrap; }
+.backup-scope { margin-bottom: 12px; }
+#vaultBackupOptions { border-top: 1px solid var(--line); padding-top: 14px; }
+#vaultBackupOptions summary { color: var(--secondary); cursor: pointer; font-size: 12px; }
+#vaultBackupOptions p { margin: 12px 0 8px; }
 .vault-form .muted:empty { display: none; }
 #vaultDialog { width: min(580px, calc(100% - 24px)); }
 #vaultControls { min-width: 0; border: 0; padding: 0; margin: 0; }
@@ -504,8 +512,8 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
   .prompt-meta { font-size: 10px; flex-wrap: wrap; }
   .prompt-meta .updated-at { display: none; }
   .variable-fields, .builder-grid { grid-template-columns: 1fr; }
-  .copy-bar { bottom: -24px; }
-  .copy-bar p { max-width: 50%; }
+  .copy-bar { bottom: -24px; flex-wrap: wrap; gap: 8px; }
+  .copy-bar .inline-actions { margin-left: auto; }
   .rendered-output { font-size: 14px; line-height: 1.9; }
   .advanced-panel summary .muted { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .integration-commands { display: grid; }

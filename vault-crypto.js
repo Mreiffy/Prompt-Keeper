@@ -42,6 +42,13 @@ export async function openEntries(vault, key) {
   const plain = await unseal(key, vault.contents, vault.id + "/entries");
   return JSON.parse(new TextDecoder().decode(plain));
 }
+export function sealDraft(id, key, draft) {
+  return seal(key, encoder.encode(JSON.stringify(draft)), id + "/draft");
+}
+export async function openDraft(id, key, box) {
+  const plain = await unseal(key, box, id + "/draft");
+  return JSON.parse(new TextDecoder().decode(plain));
+}
 
 const nativeDevice = window.webkit?.messageHandlers?.privateVaultDevice;
 const bindingName = id => "promptKeeper.deviceUnlock." + id;

@@ -196,9 +196,7 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     }
     func setupMenu() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let logo = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
-        logo.size = NSSize(width: 20, height: 20)
-        statusItem.button?.image = logo
+        statusItem.button?.image = Self.menuBarIcon()
         statusItem.button?.imagePosition = .imageOnly
         statusItem.button?.toolTip = "Prompt Keeper"
         statusItem.button?.setAccessibilityLabel("Prompt Keeper")
@@ -214,6 +212,12 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         quit.target = self
         menu.addItem(quit)
         statusItem.menu = menu
+    }
+    static func menuBarIcon() -> NSImage? {
+        let symbol = NSImage(systemSymbolName: "terminal", accessibilityDescription: "Prompt Keeper")
+        let image = symbol?.withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
+        image?.isTemplate = true
+        return image
     }
     @objc func quitApp() { NSApp.terminate(nil) }
     func setupHotkey() {
@@ -444,6 +448,7 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
 do {
     let config = try Configuration()
     if CommandLine.arguments.contains("--self-test") {
+        guard let icon = Launcher.menuBarIcon(), icon.isTemplate, icon.size.width > 0, icon.size.height > 0 else { exit(1) }
         guard let mainURL = config.windowURL(launcher: false), let launcherURL = config.windowURL(launcher: true), mainURL == config.baseURL, config.trusted(mainURL), config.trusted(launcherURL), URLComponents(url: launcherURL, resolvingAgainstBaseURL: false)?.query == "launcher=1", !config.trusted(URL(string: "https://127.0.0.1:\(config.port)/")), !config.trusted(URL(string: "http://localhost:\(config.port)/")) else { exit(1) }
         print("Configuration valid: port=\(config.port), data=\(config.dataDirectory), bundle=\(config.appDirectory.path), node=\(config.node == nil ? "missing" : "available")")
         exit(0)
