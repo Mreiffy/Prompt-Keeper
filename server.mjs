@@ -509,8 +509,15 @@ const server = createServer(async (req, res) => {
     const localPort = String(req.socket.localPort);
     if (!["127.0.0.1", "localhost", "[::1]"].includes(host.hostname) || (host.port || "80") !== localPort) throw new HttpError(403, "Local requests only.");
     if (req.headers.origin && req.headers.origin !== host.origin) throw new HttpError(403, "Cross-origin requests are not allowed.");
-    if (req.headers["sec-fetch-site"] === "cross-site") throw new HttpError(403, "Cross-site requests are not allowed.");
     const url = new URL(req.url || "/", host.origin);
+    // The extension opens the public picker document from its toolbar. All data
+    // requests still originate inside the loopback app after that navigation.
+    if (req.headers["sec-fetch-site"] === "cross-site") {
+      const pickerNavigation = req.method === "GET" && url.pathname === "/" &&
+        req.headers["sec-fetch-mode"] === "navigate" && req.headers["sec-fetch-dest"] === "document" &&
+        url.searchParams.get("launcher") === "1" && /^[a-f0-9-]{36}$/.test(url.searchParams.get("insert") || "");
+      if (!pickerNavigation) throw new HttpError(403, "Cross-site requests are not allowed.");
+    }
     if (url.pathname.startsWith("/api/")) { await handleApi(req, res, url); return; }
     if (!["GET", "HEAD"].includes(req.method)) throw new HttpError(405, "Method not allowed.");
     const fullPath = safeStaticPath(url.pathname);

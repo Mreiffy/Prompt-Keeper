@@ -31,3 +31,23 @@ test("the copied MCP configuration runs read-only prompt discovery, rendering, a
   assert.equal(trashed.result.isError, true);
   assert.ok(!JSON.stringify([listed,searched,templated,filled]).includes("First note"));
 });
+
+test("encrypted vault writes are revision-checked independently of library state", async t => {
+  const server = await startTestServer();
+  t.after(() => server.stop());
+  const route = server.base + "/api/vault";
+  const initial = await (await fetch(route)).json(), state = await server.state();
+  assert.equal(initial.vault, null);
+  const box = length => ({ iv: Buffer.alloc(12).toString("base64"), ciphertext: Buffer.alloc(length).toString("base64") });
+  const vault = { version: 1, id: crypto.randomUUID(), method: "pin", salt: Buffer.alloc(16).toString("base64"), wrappedKey: box(48), contents: box(18) };
+  const put = (value, revision) => fetch(route, { method: "PUT", headers: mutationHeaders(state, { "If-Match": revision }), body: JSON.stringify(value) });
+  assert.equal((await put({ ...vault, notes: "plaintext" }, initial.revision)).status, 422);
+  const created = await put(vault, initial.revision);
+  assert.equal(created.status, 200);
+  const firstRevision = (await created.json()).revision;
+  const competing = await Promise.all([put(vault, firstRevision), put(vault, firstRevision)]);
+  assert.deepEqual(competing.map(r => r.status).sort(), [200,409]);
+  assert.equal((await put(vault, initial.revision)).status, 409);
+  assert.equal((await fetch(server.base + "/data/private.sqlite")).status, 404);
+  assert.equal((await server.state()).revision, state.revision);
+});

@@ -5,7 +5,10 @@ async function openPicker(tab) {
   }
   const { port = 5179 } = await chrome.storage.local.get("port");
   const base = "http://127.0.0.1:" + port;
-  try { await fetch(base + "/api/health", { mode: "no-cors", signal: AbortSignal.timeout(3000) }); }
+  try {
+    const response = await fetch(base + "/api/health", { signal: AbortSignal.timeout(3000), redirect: "error" });
+    if (!response.ok || (await response.json()).mode !== "private-desktop") throw new Error("Prompt Keeper is unavailable");
+  }
   catch { await chrome.tabs.create({ url: chrome.runtime.getURL("options.html#offline") }); return; }
   const picker = await chrome.windows.create({ url: "about:blank", type: "popup", width: 640, height: 560, focused: true });
   const pickerTab = picker.tabs[0].id;

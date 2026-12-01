@@ -7,7 +7,7 @@
     "start": "node server.mjs",
     "build:mac": "zsh desktop/package-macos.zsh build",
     "test": "node --test tests/server.test.mjs tests/storage.test.mjs tests/integrations.test.mjs",
-    "test:browser": "node --test tests/browser.test.mjs"
+    "test:browser": "node --test tests/browser.test.mjs tests/extension.test.mjs"
   },
   "devDependencies": {
     "axe-core": "4.10.3",
