@@ -77,7 +77,8 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
       status("");
       return;
     }
-    status("Unsaved changes");
+    const pending = "Unsaved changes";
+    status(pending);
     const change = ++draft.change;
     const values = { id: draft.id, base: draft.base, title: title.value, content: content.value };
     lastDraftWrite = sealDraft(view.vault.id, view.key, values).then(box => {
@@ -89,7 +90,8 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
       draft.stored = stored;
       if (current === view && view.draft === draft) {
         draft.feedback = setTimeout(() => {
-          if (current === view && view.draft === draft && change === draft.change && !view.busy) status("Encrypted draft saved. Choose Save private prompt to finish.");
+          if (current !== view || view.draft !== draft || change !== draft.change || byId("vaultStatus").textContent !== pending) return;
+          status("Encrypted draft saved. Choose Save private prompt to finish.");
         }, 400);
       }
       return true;

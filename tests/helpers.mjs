@@ -10,11 +10,11 @@ export const fixtures = [
   { id: "two", title: "A clear explanation", content: "Explain this clearly. Do not invent facts.", collection: "Writing", tags: ["writing"], notes: "", favorite: false, createdAt: "2026-01-02T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z", lastUsedAt: "", useCount: 0, versions: [], deletedAt: "" },
 ];
 
-export async function startTestServer({ tools = true } = {}) {
+export async function startTestServer({ tools = true, freshLibrary = false } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "prompt-keeper-test-"));
   const data = path.join(directory, "data"), bin = path.join(directory, "bin");
   await mkdir(data); await mkdir(bin);
-  await writeFile(path.join(data, "prompts.json"), JSON.stringify({ version: 2, prompts: fixtures }));
+  if (!freshLibrary) await writeFile(path.join(data, "prompts.json"), JSON.stringify({ version: 2, prompts: fixtures }));
   if (tools) {
     for (const name of ["codex", "claude"]) {
       const entry = name === "codex" ? "@openai/codex/bin/codex.js" : "@anthropic-ai/claude-code/cli.js";

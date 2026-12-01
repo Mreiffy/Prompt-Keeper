@@ -28,6 +28,7 @@ Titles and text are encrypted with AES-256-GCM before being sent to the local se
 
 ## Library
 
+- New libraries include four prompts in **Essentials**. Use them to deepen a task, weigh a decision, check a claim, or rewrite a draft for its reader. In an existing library, search **Discover** for “Essentials” and add the ones you want.
 - Choose a prompt, fill its blanks, and copy the finished text.
 - Both `{{company}}` and `[COMPANY]` work. Matching names share one input, regardless of case. Square-bracket names must be uppercase; Markdown links remain literal. `[COMPANY's]` uses the same company input and adds the possessive.
 - Missing inputs are listed and must be filled before copying or running.

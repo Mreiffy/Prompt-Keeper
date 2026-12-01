@@ -55,9 +55,14 @@ function nowIso() {
 
 function starterStore() {
   const now = nowIso();
+  const { suggestions } = JSON.parse(readFileSync(new URL("./data/suggestions.json", import.meta.url), "utf8"));
+  const starterPrompts = suggestions.filter(template => template.starter).map(template => ({
+    ...template, id: "prompt-" + template.id, notes: template.why, createdAt: now, updatedAt: now,
+  }));
   return {
     version: 2,
     prompts: [
+      ...starterPrompts,
       {
         id: "prompt-refactor-map",
         title: "Refactor map",

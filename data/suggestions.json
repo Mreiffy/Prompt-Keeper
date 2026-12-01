@@ -2,6 +2,43 @@
   "version": 1,
   "suggestions": [
     {
+      "id": "deepen-this-task",
+      "title": "Deepen this task",
+      "collection": "Essentials",
+      "tags": ["prompting", "scope", "methods"],
+      "starter": true,
+      "favorite": true,
+      "why": "Describe a task in chat, then use this to turn it into a stronger prompt.",
+      "content": "I want a deeper version of this task, not a bigger one. Before rewriting it: (1) say what a top professional in this field would do here that I’m not asking for; (2) name the rawest material they would start from instead of what has already been digested for me; (3) name the specific methods and tools they would use; (4) say what, other than you or me, would show the result is right. Then rewrite my prompt to ask for exactly that."
+    },
+    {
+      "id": "weigh-a-decision",
+      "title": "Weigh a decision",
+      "collection": "Essentials",
+      "tags": ["decisions", "tradeoffs"],
+      "starter": true,
+      "why": "Use when two choices are genuinely plausible, such as repairing a laptop or replacing it.",
+      "content": "Help me make the decision below. Identify the two strongest realistic options, including keeping things as they are if that makes sense. What am I giving up with each choice? Recommend one based on the priorities I’ve shared. Name the fact most likely to reverse your recommendation and the quickest way I could check it. If a missing priority would change your answer, ask me about it first.\n\n{{decision}}"
+    },
+    {
+      "id": "check-a-claim",
+      "title": "Check a claim",
+      "collection": "Essentials",
+      "tags": ["research", "evidence", "fact-checking"],
+      "starter": true,
+      "why": "Use before repeating a statistic or a claim from an article, report, or conversation.",
+      "content": "Check the claim “{{claim}}”. Trace it to an original record, measurement, or firsthand account you can inspect. Point me to the exact passage or figure and explain how much of the claim it supports. Give the strongest alternative explanation that fits the same evidence. Finish with one sentence I could repeat accurately. If you can’t inspect the source, tell me what to request and leave the verdict open."
+    },
+    {
+      "id": "write-for-your-reader",
+      "title": "Write for your reader",
+      "collection": "Essentials",
+      "tags": ["writing", "editing", "audience"],
+      "starter": true,
+      "why": "Paste your draft into a chat first. Describe the reader as specifically as you can.",
+      "content": "Read my draft as {{reader}}. What would you need to understand or do after reading it, and where would you have to guess? Rewrite it so the main point comes first and any request is easy to act on. Keep my voice, numbers, and commitments intact. Use details already in the draft to resolve ambiguity. Return the finished draft first, then flag any fact only I can supply."
+    },
+    {
       "id": "deep-root-cause",
       "title": "Deep root cause investigator",
       "collection": "Debugging",

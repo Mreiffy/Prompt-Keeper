@@ -38,6 +38,24 @@ async function createPrompt(page, title, content) {
 }
 async function edit(page, id) { if (id) await page.locator(`[data-prompt-id="${id}"] .card-select`).click(); await page.click("#editToggleBtn"); }
 
+test("a fresh library opens with the Essentials and matches the Discover catalog", async t => {
+  const { page, server } = await setup(t, { freshLibrary: true });
+  const { suggestions } = await (await fetch(server.base + "/data/suggestions.json")).json();
+  const essentials = suggestions.filter(template => template.collection === "Essentials");
+  const { store } = await server.state();
+  for (const title of ["Deepen this task", "Weigh a decision", "Check a claim", "Write for your reader"]) {
+    const template = essentials.find(item => item.title === title);
+    assert.ok(template, title);
+    assert.deepEqual(store.prompts.filter(item => item.title === title).map(item => item.content), [template.content]);
+  }
+  assert.equal(await page.locator("#useTitle").innerText(), "Deepen this task");
+  await saveAfter(page, () => page.click("#copyPromptBtn"));
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), essentials.find(item => item.id === "deepen-this-task").content);
+  await page.locator('[data-view="foundry"]').click(); await page.fill("#searchInput", "Essentials");
+  assert.equal(await page.locator(".suggestion-card").count(), essentials.length);
+  assert.equal(await page.locator("#addSuggestionBtn").innerText(), "Open in library");
+});
+
 test("prompt lifecycle, editing, history, favorites, and reversible Trash", async (t) => {
   const { server, page, errors, external } = await setup(t);
   await t.test("default use view has only the inputs it needs", async () => {
@@ -117,10 +135,13 @@ test("prompt lifecycle, editing, history, favorites, and reversible Trash", asyn
     await page.click("#clearTagsBtn");
   });
   await t.test("Discover imports once and opens existing templates", async () => {
-    await page.locator('[data-view="foundry"]').click(); await page.fill("#searchInput", "root cause");
+    assert.ok(!(await server.state()).store.prompts.some(prompt => prompt.collection === "Essentials"));
+    await page.locator('[data-view="foundry"]').click(); await page.fill("#searchInput", "weigh a decision");
     assert.ok(await page.locator(".suggestion-card").count() > 0); await page.click("#addSuggestionBtn"); await saved(page);
     const count = (await server.state()).store.prompts.length;
-    await page.locator('[data-view="foundry"]').click(); await page.fill("#searchInput", "root cause");
+    await page.fill('[data-var="decision"]', "Repair my laptop or replace it?");
+    await textIncludes(page, "#renderedPrompt", "Repair my laptop or replace it?");
+    await page.locator('[data-view="foundry"]').click(); await page.fill("#searchInput", "weigh a decision");
     assert.equal(await page.locator("#addSuggestionBtn").innerText(), "Open in library"); await page.click("#addSuggestionBtn");
     assert.equal((await server.state()).store.prompts.length, count);
   });
@@ -788,11 +809,15 @@ test("a conflicting private draft recovers as a separate prompt after another wi
     await other.click("#privatePromptsBtn"); await other.fill("#vaultSecret", password); await other.click("#vaultSubmit");
   };
   await unlockOther(); await other.click("#vaultList button");
-  await other.fill("#vaultContent", "Second window’s version");
   await page.fill("#vaultContent", "First window’s version"); await page.getByRole("button", { name: "Save private prompt" }).click();
   await textIncludes(page, "#vaultStatus", "Private prompt saved");
+  await other.clock.install();
+  await other.fill("#vaultContent", "Second window’s version");
   await other.getByRole("button", { name: "Save private prompt" }).click();
-  await textIncludes(other, "#vaultStatus", "another window"); await other.click("#vaultLock"); await unlockOther();
+  await textIncludes(other, "#vaultStatus", "another window");
+  await other.clock.fastForward(1000);
+  assert.match(await other.locator("#vaultStatus").innerText(), /another window/);
+  await other.click("#vaultLock"); await unlockOther();
   await textIncludes(other, "#vaultStatus", "separate copy");
   assert.equal(await other.inputValue("#vaultContent"), "Second window’s version");
   await other.getByRole("button", { name: "Save private prompt" }).click();

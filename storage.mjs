@@ -48,12 +48,14 @@ export class LibraryStorage {
     if (!existsSync(this.file)) {
       if (existsSync(this.marker)) throw new Error("The database is missing. Recover a dated backup instead of re-importing the old library.");
       const legacy = path.join(this.directory, "prompts.json");
-      let initial = this.starter();
+      let initial;
       if (existsSync(legacy)) {
         const parsed = JSON.parse(readFileSync(legacy, "utf8"));
         if (!Array.isArray(parsed?.prompts)) throw new Error("The original library is invalid. It has not been changed.");
         initial = this.normalize(parsed);
         this.createBackup("migration", initial);
+      } else {
+        initial = this.starter();
       }
       this.initialize(initial);
     }
