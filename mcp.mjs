@@ -40,7 +40,7 @@ function handle(method, params) {
   switch (method) {
     case "initialize":
       return { protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0],
-        capabilities: { tools: {}, prompts: {} }, serverInfo: { name: "prompt-keeper", version: "1.3.2" } };
+        capabilities: { tools: {}, prompts: {} }, serverInfo: { name: "prompt-keeper", version: "1.3.3" } };
     case "ping": return {};
     case "tools/list": return { tools };
     case "tools/call": {

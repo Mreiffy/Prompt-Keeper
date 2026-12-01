@@ -433,6 +433,14 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 #vaultControls { min-width: 0; border: 0; padding: 0; margin: 0; }
 #vaultHeading svg { color: var(--blue); margin-right: 4px; }
 .vault-form, #vaultWorkspace { display: grid; gap: 14px; }
+.vault-credential { display: flex; align-items: center; border: 1px solid var(--control-border); border-radius: var(--radius); background: var(--surface); }
+.vault-credential:hover { border-color: var(--control-hover); }
+.vault-credential:focus-within { border-color: var(--blue); outline: 2px solid var(--focus-ring); }
+.vault-credential input { flex: 1; border: 0; outline: 0; background: transparent; }
+.vault-credential input::-ms-reveal { display: none; }
+.vault-credential .icon-btn { margin-inline-end: 3px; }
+.vault-credential input[type=password] + button [data-lucide=eye-off],
+.vault-credential input[type=text] + button [data-lucide=eye] { display: none; }
 .vault-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #vaultList { display: grid; gap: 4px; max-height: 12rem; overflow: auto; }
 #vaultList:empty { display: none; }

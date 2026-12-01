@@ -17,6 +17,28 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
   let current = null, timer;
   let lastDraftWrite = Promise.resolve(true);
 
+  function setSecretVisibility(input, visible) {
+    input.type = visible ? "text" : "password";
+    const button = input.nextElementSibling;
+    const name = input.inputMode === "numeric" ? "PIN" : "password";
+    const label = (visible ? "Hide " : "Show ") + name + (input === confirmation ? " confirmation" : "");
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  }
+  function clearSecrets() {
+    for (const input of [secret, confirmation]) {
+      input.value = "";
+      setSecretVisibility(input, false);
+    }
+  }
+  for (const input of [secret, confirmation]) {
+    input.nextElementSibling.addEventListener("click", event => {
+      const { selectionStart, selectionEnd, selectionDirection } = input;
+      setSecretVisibility(input, input.type === "password");
+      if (event.detail > 0) input.focus({ preventScroll: true });
+      input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+    });
+  }
   function status(message, error = false) {
     const output = byId("vaultStatus");
     if (output.textContent !== message) output.textContent = message;
@@ -35,7 +57,8 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     }
     auth.reset();
     editor.reset();
-    secret.value = confirmation.value = title.value = content.value = "";
+    clearSecrets();
+    title.value = content.value = "";
     list.replaceChildren();
     byId("vaultBackupOptions").open = false;
     byId("vaultBackupFile").value = "";
@@ -138,7 +161,7 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     const pin = method === "pin", name = pin ? "PIN" : "Password";
     byId("vaultSecretLabel").textContent = name;
     byId("vaultConfirmLabel").textContent = pin ? "Confirm PIN" : "Confirm password";
-    byId("vaultHint").textContent = creating ? (pin ? "Use 8–16 digits." : "Use at least 12 characters.") : "";
+    byId("vaultHint").textContent = creating && pin ? "Use 8–16 digits." : "";
     byId("vaultIntro").textContent = view.backup
       ? "Unlock this backup with its original password or PIN. Restoring keeps your existing prompts."
       : creating
@@ -149,6 +172,7 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     confirmation.required = creating;
     secret.autocomplete = creating ? "new-password" : "current-password";
     secret.inputMode = confirmation.inputMode = pin ? "numeric" : "text";
+    clearSecrets();
     byId("vaultDeviceUnlock").hidden = Boolean(view.backup) || !(view.vault && deviceBinding(view.vault.id));
     byId("vaultRestoreEmpty").hidden = !creating;
     byId("vaultRestoreCancel").hidden = !view.backup;
@@ -242,7 +266,7 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
   async function enter(view, key, entries) {
     if (current !== view) return;
     view.key = key; view.entries = entries; view.deadline = Date.now() + idleLimit;
-    secret.value = confirmation.value = "";
+    clearSecrets();
     auth.hidden = true;
     byId("vaultWorkspace").hidden = false;
     showList(view);
@@ -296,10 +320,7 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
   function checkDeadline() { if (current?.key && Date.now() >= current.deadline) lock(); }
   window.addEventListener("focus", checkDeadline);
   document.addEventListener("visibilitychange", checkDeadline);
-  byId("vaultMethod").addEventListener("change", () => {
-    secret.value = confirmation.value = "";
-    authFields(current);
-  });
+  byId("vaultMethod").addEventListener("change", () => authFields(current));
   const backupFile = byId("vaultBackupFile");
   for (const id of ["vaultRestore", "vaultRestoreEmpty"]) byId(id).addEventListener("click", () => backupFile.click());
   backupFile.addEventListener("change", () => {
@@ -313,7 +334,6 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
       if (backup?.format !== backupFormat || !validVault(backup.vault)) throw new Error("Choose an encrypted Prompt Keeper vault backup.");
       if (current !== view) return;
       view.backup = backup.vault;
-      secret.value = confirmation.value = "";
       byId("vaultWorkspace").hidden = true;
       authFields(view);
       controls.disabled = auth.hidden = false;
@@ -322,7 +342,6 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
   });
   function leaveRestore(view) {
     view.backup = null;
-    secret.value = confirmation.value = "";
     authFields(view);
     auth.hidden = Boolean(view.key);
     byId("vaultWorkspace").hidden = !view.key;
@@ -374,18 +393,18 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     run(async view => {
       const value = secret.value;
       if (view.backup) {
-        secret.value = "";
+        clearSecrets();
         await restoreBackup(view, value);
       } else if (!view.vault) {
         const method = byId("vaultMethod").value;
         if (method === "pin" && !/^\d{8,16}$/.test(value)) throw new Error("Use a PIN of 8–16 digits.");
-        if (method === "password" && value.length < 12) throw new Error("Use a password with at least 12 characters.");
+        if (!value) throw new Error("Enter a password.");
         if (value !== confirmation.value) throw new Error("The two entries must match.");
         const { key, vault } = await createVault(method, value);
         await persist(view, vault);
         await enter(view, key, []);
       } else {
-        secret.value = "";
+        clearSecrets();
         let key;
         try { key = await unlockWithSecret(view.vault, value); }
         catch { throw new Error("Could not unlock with that " + (view.vault.method === "pin" ? "PIN." : "password.")); }

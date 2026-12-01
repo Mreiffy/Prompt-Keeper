@@ -89,13 +89,19 @@
         <label id="vaultMethodRow" class="field"><span class="field-label">Protect with</span>
           <select id="vaultMethod" class="settings-select"><option value="password">Password</option><option value="pin">PIN</option></select>
         </label>
-        <label class="field"><span id="vaultSecretLabel" class="field-label">Password</span>
-          <input id="vaultSecret" type="password" required maxlength="512" aria-describedby="vaultHint" />
-        </label>
+        <div class="field"><label for="vaultSecret" id="vaultSecretLabel" class="field-label">Password</label>
+          <div class="vault-credential">
+            <input id="vaultSecret" type="password" required maxlength="512" aria-describedby="vaultHint" autocapitalize="none" autocorrect="off" spellcheck="false" />
+            <button type="button" class="icon-btn" aria-controls="vaultSecret" aria-label="Show password" title="Show password"><i data-lucide="eye" aria-hidden="true"></i><i data-lucide="eye-off" aria-hidden="true"></i></button>
+          </div>
+        </div>
         <p id="vaultHint" class="muted"></p>
-        <label id="vaultConfirmRow" class="field" hidden><span id="vaultConfirmLabel" class="field-label">Confirm password</span>
-          <input id="vaultConfirm" type="password" autocomplete="new-password" maxlength="512" />
-        </label>
+        <div id="vaultConfirmRow" class="field" hidden><label for="vaultConfirm" id="vaultConfirmLabel" class="field-label">Confirm password</label>
+          <div class="vault-credential">
+            <input id="vaultConfirm" type="password" autocomplete="new-password" maxlength="512" autocapitalize="none" autocorrect="off" spellcheck="false" />
+            <button type="button" class="icon-btn" aria-controls="vaultConfirm" aria-label="Show password confirmation" title="Show password confirmation"><i data-lucide="eye" aria-hidden="true"></i><i data-lucide="eye-off" aria-hidden="true"></i></button>
+          </div>
+        </div>
         <div class="vault-actions"><button id="vaultSubmit" class="btn primary" type="submit">Unlock</button>
           <button id="vaultDeviceUnlock" class="btn" type="button" hidden>Unlock with device</button>
           <button id="vaultRestoreEmpty" class="mini-btn" type="button" hidden>Restore from backup</button>

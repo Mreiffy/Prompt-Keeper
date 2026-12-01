@@ -632,6 +632,44 @@ test("appearance follows the system or a saved override across windows", async t
   await page.emulateMedia({ colorScheme: "dark" }); await scheme(page, "dark");
 });
 
+test("vault visibility buttons preserve typing and mask each new credential screen", async t => {
+  const { page, server } = await setup(t);
+  await page.click("#privatePromptsBtn");
+  const password = page.locator("#vaultSecret"), confirmation = page.locator("#vaultConfirm");
+  const eye = name => page.getByRole("button", { name, exact: true });
+  await password.fill("ac");
+  await password.evaluate(field => field.setSelectionRange(1, 1));
+  await eye("Show password").click();
+  assert.equal(await password.getAttribute("type"), "text");
+  assert.equal(await confirmation.getAttribute("type"), "password");
+  assert.equal(await eye("Hide password").locator("svg:visible").getAttribute("data-lucide"), "eye-off");
+  await page.keyboard.type("b");
+  assert.equal(await password.inputValue(), "abc");
+  await eye("Hide password").click();
+  assert.equal(await eye("Show password").locator("svg:visible").getAttribute("data-lucide"), "eye");
+  await confirmation.fill("abc");
+  await eye("Show password confirmation").press("Space");
+  assert.equal(await confirmation.getAttribute("type"), "text");
+  assert.equal(await password.getAttribute("type"), "password");
+  assert.equal(await eye("Hide password confirmation").evaluate(button => button === document.activeElement), true);
+  await page.selectOption("#vaultMethod", "pin");
+  assert.equal(await confirmation.getAttribute("type"), "password");
+  assert.equal(await confirmation.inputValue(), "");
+  await eye("Show PIN").click();
+  await page.selectOption("#vaultMethod", "password");
+  await page.click("#vaultSubmit");
+  assert.equal(await password.evaluate(field => field.validity.valueMissing), true);
+  assert.equal((await (await fetch(server.base + "/api/vault")).json()).vault, null);
+  await password.fill("x"); await confirmation.fill("x");
+  await eye("Show password").click(); await page.click("#vaultSubmit");
+  await page.click("#vaultLock"); await page.click("#privatePromptsBtn");
+  await eye("Show password").waitFor();
+  assert.equal(await password.getAttribute("type"), "password");
+  assert.equal(await password.inputValue(), "");
+  await password.fill("x"); await eye("Show password").click(); await page.click("#vaultSubmit");
+  await page.locator("#vaultWorkspace").waitFor();
+});
+
 test("private password vault locks, persists, and stays out of regular data", async t => {
   const { page, server, errors } = await setup(t, { audit: true });
   await page.emulateMedia({ colorScheme: "dark" });
@@ -751,7 +789,7 @@ test("encrypted private drafts survive idle lock, immediate native lock and relo
 
 test("encrypted backup verifies its password, merges without overwriting, and restores on a fresh device", async t => {
   const { page, server, context } = await setup(t);
-  const secret = "encrypted backup example", first = "Earlier private text", latest = "Latest private text";
+  const secret = "ø", first = "Earlier private text", latest = "Latest private text";
   await page.click("#privatePromptsBtn"); await page.fill("#vaultSecret", secret); await page.fill("#vaultConfirm", secret);
   await page.click("#vaultSubmit"); await page.click("#vaultNew"); await page.fill("#vaultTitle", "Private review");
   await page.fill("#vaultContent", first); await page.getByRole("button", {name:"Save private prompt"}).click();
@@ -771,8 +809,12 @@ test("encrypted backup verifies its password, merges without overwriting, and re
   await page.getByRole("button",{name:"Save private prompt"}).click();
   await pick(page, "#vaultRestore", { ...file, buffer:Buffer.from('{"prompts":[]}') });
   await textIncludes(page,"#vaultStatus","Choose an encrypted");
-  await pick(page, "#vaultRestore"); await page.fill("#vaultSecret","incorrect credential"); await page.click("#vaultSubmit");
-  await textIncludes(page,"#vaultStatus","original password or PIN"); await page.click("#vaultRestoreCancel");
+  await pick(page, "#vaultRestore"); await page.fill("#vaultSecret","incorrect credential");
+  await page.getByRole("button", { name: "Show password", exact: true }).click();
+  assert.equal(await page.locator("#vaultSecret").getAttribute("type"), "text");
+  await page.click("#vaultSubmit"); await textIncludes(page,"#vaultStatus","original password or PIN");
+  assert.equal(await page.locator("#vaultSecret").getAttribute("type"), "password");
+  await page.click("#vaultRestoreCancel");
   assert.equal(await page.locator("#vaultList button").count(),1);
   for (let attempt=0; attempt<2; attempt++) {
     await pick(page,"#vaultRestore"); await page.fill("#vaultSecret",secret); await page.click("#vaultSubmit");

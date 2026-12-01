@@ -20,7 +20,7 @@ The picker inserts only the prompt you choose. The MCP tools read regular prompt
 
 ## Private prompts
 
-Open **Private prompts** in the library navigation. Set a password of at least 12 characters or a PIN of 8–16 digits. Use **New private prompt** to create an entry, then choose **Save private prompt**. Closing the vault or leaving it idle for five minutes locks it. As you type, an encrypted draft is saved in the current app or browser profile. Unlock again to resume it, then save or discard your changes.
+Open **Private prompts** in the library navigation. Choose a nonempty password or a PIN of 8–16 digits. The eye beside each field shows or hides what you type. Use **New private prompt** to create an entry, then choose **Save private prompt**. Closing the vault or leaving it idle for five minutes locks it. As you type, an encrypted draft is saved in the current app or browser profile. Unlock again to resume it, then save or discard your changes.
 
 Choose **Enable device unlock** inside the vault to enroll compatible hardware. The native Mac app uses Touch ID and the Secure Enclave. At `localhost`, browsers can use device or nearby-phone passkeys with user verification and the WebAuthn PRF extension, including supported Face ID, fingerprint, and Windows Hello configurations. Your device chooses the verification method. The password or PIN works independently of device unlock. Keep it somewhere safe for recovery.
 
