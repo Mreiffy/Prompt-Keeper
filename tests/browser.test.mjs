@@ -1,0 +1,588 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { mkdir, readFile } from "node:fs/promises";
+import { test } from "node:test";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { mutationHeaders, startTestServer } from "./helpers.mjs";
+
+const { chromium } = await import(process.env.PROMPT_KEEPER_PLAYWRIGHT_MODULE || "playwright");
+const require = createRequire(import.meta.url);
+const evidence = process.env.PROMPT_KEEPER_QA_DIR || "/tmp/prompt-keeper-qa";
+await mkdir(evidence, { recursive: true });
+
+async function setup(t, options = {}) {
+  const server = await startTestServer(options);
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, permissions: ["clipboard-read", "clipboard-write"], bypassCSP: options.audit || false });
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  const errors = [], external = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("request", request => { if (!request.url().startsWith(server.base)) external.push(request.url()); });
+  page.on("dialog", dialog => dialog.accept());
+  t.after(async () => { await browser.close(); await server.stop(); });
+  await page.goto(server.base);
+  await page.waitForSelector(".prompt-card");
+  return { server, browser, context, page, errors, external };
+}
+const saved = (page) => page.waitForFunction(() => document.querySelector("#saveState").textContent === "All changes saved");
+async function saveAfter(page, action) {
+  const response = page.waitForResponse(r => r.url().endsWith("/api/state") && r.request().method() === "PUT" && r.status() === 200);
+  await action(); await response; await saved(page);
+}
+const textIncludes = (page, selector, text) => page.waitForFunction(({ selector, text }) => document.querySelector(selector)?.textContent.includes(text), { selector, text });
+async function createPrompt(page, title, content) {
+  await page.click("#newPromptBtn"); await page.fill("#captureTitle", title); await page.fill("#captureContent", content); await page.locator('#captureForm button[type="submit"]').click(); await saved(page);
+}
+async function edit(page, id) { if (id) await page.locator(`[data-prompt-id="${id}"] .card-select`).click(); await page.click("#editToggleBtn"); }
+
+test("prompt lifecycle, editing, history, favorites, and reversible Trash", async (t) => {
+  const { server, page, errors, external } = await setup(t);
+  await t.test("default use view has only the inputs it needs", async () => {
+    assert.equal(await page.locator("#variableFields input").count(), 2);
+    assert.equal(await page.locator("#copyPromptBtn").isDisabled(), true);
+    await page.fill('[data-var="company"]', "Acme"); await page.fill('[data-var="audience"]', "investors");
+    assert.match(await page.locator("#renderedPrompt").innerText(), /Research Acme for investors/);
+    assert.match(await page.locator("#renderedPrompt").innerText(), /\[company\].*\[DOC\]\(https:/);
+    await saveAfter(page, () => page.click("#copyPromptBtn"));
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /Research Acme for investors/);
+    assert.equal((await server.state()).store.prompts.find(p => p.id === "one").useCount, 1);
+    await page.click("#clearVarsBtn"); assert.equal(await page.inputValue('[data-var="company"]'), "");
+    await page.locator('[data-prompt-id="two"] .card-select').click();
+    assert.equal(await page.locator("#variableSection").isHidden(), true);
+  });
+  await t.test("capture creates a durable prompt and preserves input on cancel", async () => {
+    await page.click("#newPromptBtn"); await page.fill("#captureTitle", "Kept capture draft"); await page.click("#captureCancelBtn"); await page.click("#newPromptBtn");
+    assert.equal(await page.inputValue("#captureTitle"), "Kept capture draft");
+    await page.click("#captureCancelBtn");
+    await createPrompt(page, "Reusable prompt", "Explain {{topic}} to [AUDIENCE].");
+    await page.reload(); await page.waitForSelector("#useTitle");
+    assert.equal(await page.locator("#useTitle").innerText(), "Reusable prompt");
+  });
+  await t.test("tags, collections, and notes survive an actual reload", async () => {
+    await edit(page);
+    await page.fill("#collectionInput", "My collection"); await page.fill("#tagInput", "#Work, RESEARCH, work,");
+    await page.fill("#notesInput", "Keep this important context."); await saved(page);
+    assert.equal(await page.locator(".tag-pill").count(), 2);
+    await page.fill("#tagInput", "work"); await page.press("#tagInput", "Enter");
+    assert.equal(await page.locator(".tag-pill").count(), 2);
+    await page.locator('[data-remove-tag="work"]').click(); await saved(page);
+    await page.reload(); await page.waitForSelector(".prompt-card"); await edit(page);
+    assert.equal(await page.inputValue("#collectionInput"), "My collection");
+    assert.equal(await page.inputValue("#notesInput"), "Keep this important context.");
+    assert.equal(await page.locator(".tag-pill").count(), 1);
+  });
+  await t.test("refinement is a non-destructive preview and keeps restore points", async () => {
+    const original = await page.inputValue("#contentInput");
+    await page.click("#improvePromptBtn"); await page.waitForSelector("#reviewDialog[open]");
+    assert.match(await page.locator("#reviewPreview").innerText(), /Constraints:/);
+    await page.click("#reviewCancelBtn"); assert.equal(await page.inputValue("#contentInput"), original);
+    await page.click("#improvePromptBtn"); await page.click("#reviewApplyBtn"); await saved(page);
+    assert.match(await page.inputValue("#contentInput"), /Quality bar:/);
+    await page.click("#improvePromptBtn"); assert.equal(await page.locator("#reviewDialog").isVisible(), false);
+    await page.locator("#historyPanel > summary").click();
+    await page.locator("#versionList button").first().click(); await saveAfter(page, () => page.click("#compareRestoreBtn"));
+    assert.equal(await page.inputValue("#contentInput"), original);
+  });
+  await t.test("focus mode and accessible tab keyboard navigation work", async () => {
+    await page.click("#focusBtn"); assert.equal(await page.locator("body").evaluate(el => el.classList.contains("writing-mode")), true);
+    await page.keyboard.press("Escape"); assert.equal(await page.locator("body").evaluate(el => el.classList.contains("writing-mode")), false);
+    await page.focus("#editToggleBtn"); await page.keyboard.press("ArrowLeft"); assert.equal(await page.locator("#useModeBtn").getAttribute("aria-selected"), "true");
+    await page.keyboard.press("ArrowRight"); assert.equal(await page.locator("#editToggleBtn").getAttribute("aria-selected"), "true");
+  });
+  await t.test("favorite, duplicate, undo, and restore preserve prompt data", async () => {
+    await page.click("#favoriteBtn"); await saved(page);
+    await page.locator('[data-view="favorites"]').click(); assert.equal(await page.locator(".prompt-card").count(), 2);
+    await page.locator('.card-select[aria-label="Open Reusable prompt"]').click();
+    await page.locator("#promptMenu > summary").click(); await page.click("#duplicateBtn"); await saved(page);
+    assert.match(await page.inputValue("#titleInput"), /copy$/);
+    await page.locator("#promptMenu > summary").click(); await page.click("#deleteBtn"); await page.click("#toastAction"); await saved(page);
+    assert.equal((await server.state()).store.prompts.filter(p => p.deletedAt).length, 0);
+    await page.locator("#promptMenu > summary").click(); await page.click("#deleteBtn"); await saved(page);
+    await page.locator('[data-view="trash"]').click(); assert.equal(await page.locator("#trashNotice").isVisible(), true);
+    assert.equal(await page.locator("#useView").isHidden(), true);
+    await page.click("#restorePromptBtn"); await saved(page);
+    assert.equal((await server.state()).store.prompts.filter(p => p.deletedAt).length, 0);
+  });
+  await t.test("all sorts, search empty states, and collection/tag filters work", async () => {
+    await page.locator('[data-view="all"]').click();
+    for (const value of ["updated", "title", "used", "created", "smart"]) { await page.selectOption("#sortSelect", value); assert.ok(await page.locator(".prompt-card").count() >= 3); }
+    await page.fill("#searchInput", "not-a-matching-prompt-347"); assert.equal(await page.locator(".prompt-card").count(), 0); assert.equal(await page.locator("#detailContent").isHidden(), true);
+    await page.click("#resetFiltersBtn");
+    await page.locator('[data-collection="Research"]').click(); assert.equal(await page.locator(".prompt-card").count(), 1); assert.equal(await page.locator("#useTitle").innerText(), "Company brief");
+    await page.click("#clearCollectionBtn"); await page.locator("#tagFilterGroup > summary").click(); await page.locator('[data-tag="writing"]').click(); assert.equal(await page.locator(".prompt-card").count(), 1);
+    await page.click("#clearTagsBtn");
+  });
+  await t.test("Discover imports once and opens existing templates", async () => {
+    await page.locator('[data-view="foundry"]').click(); await page.fill("#searchInput", "root cause");
+    assert.ok(await page.locator(".suggestion-card").count() > 0); await page.click("#addSuggestionBtn"); await saved(page);
+    const count = (await server.state()).store.prompts.length;
+    await page.locator('[data-view="foundry"]').click(); await page.fill("#searchInput", "root cause");
+    assert.equal(await page.locator("#addSuggestionBtn").innerText(), "Open in library"); await page.click("#addSuggestionBtn");
+    assert.equal((await server.state()).store.prompts.length, count);
+  });
+  assert.deepEqual(errors, []); assert.deepEqual(external, []);
+});
+
+test("JSON import/export validates, deduplicates, and never replaces the library", async (t) => {
+  const { server, page, errors } = await setup(t);
+  const upload = async (value) => page.locator("#importFile").setInputFiles({ name: "prompts.json", mimeType: "application/json", buffer: Buffer.from(typeof value === "string" ? value : JSON.stringify(value)) });
+  await t.test("malformed and invalid imports preserve existing prompts", async () => {
+    await upload("{"); await textIncludes(page, "#toastMessage", "valid JSON");
+    await upload({ prompts: [null] }); await textIncludes(page, "#toastMessage", "prompt array");
+    await upload({ prompts: [{ title: "Too long", content: "x".repeat(200001) }] }); await textIncludes(page, "#toastMessage", "size limits");
+    assert.equal((await server.state()).store.prompts.length, 2);
+  });
+  await t.test("valid import previews count, cancels safely, and deduplicates within file", async () => {
+    const prompt = { title: '<img src=x onerror="window.__xss=1">', content: "Literal <script>window.__xss=1</script>", tags: "#IMPORT, import" };
+    await upload({ prompts: [prompt, prompt] }); await textIncludes(page, "#confirmMessage", "1 prompt"); await page.click("#confirmCancelBtn");
+    assert.equal((await server.state()).store.prompts.length, 2);
+    await upload({ prompts: [prompt, prompt] }); await saveAfter(page, () => page.click("#confirmAcceptBtn"));
+    const state = await server.state(); assert.equal(state.store.prompts.length, 3); assert.deepEqual(state.store.prompts.find(p => p.title.startsWith("<img")).tags, ["import"]);
+    assert.equal(await page.evaluate(() => window.__xss), undefined);
+    await upload({ prompts: [prompt] }); await textIncludes(page, "#toastMessage", "No new prompts");
+  });
+  await t.test("export creates a complete round-trippable JSON download", async () => {
+    await page.click("#settingsBtn");
+    const downloadPromise = page.waitForEvent("download"); await page.click("#exportBtn"); const download = await downloadPromise;
+    const exported = JSON.parse(await readFile(await download.path(), "utf8"));
+    assert.equal(exported.prompts.length, 3); assert.ok(exported.prompts.every(p => Array.isArray(p.versions)));
+  });
+  assert.deepEqual(errors, []);
+});
+
+test("save failure survives reload and recovers the durable local draft", async (t) => {
+  const { server, page } = await setup(t);
+  await edit(page, "two");
+  await page.route("**/api/state", route => route.request().method() === "PUT" ? route.abort("failed") : route.continue());
+  await page.fill("#contentInput", "My offline work must survive."); await textIncludes(page, "#saveState", "not saved");
+  assert.notEqual((await server.state()).store.prompts.find(p => p.id === "two").content, "My offline work must survive.");
+  assert.ok(await page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith("promptKeeper.draft."))));
+  await page.unroute("**/api/state"); await page.reload(); await page.waitForSelector("#recoveryBanner:not([hidden])");
+  await saveAfter(page, () => page.click("#recoverDraftBtn"));
+  await page.reload(); await page.waitForSelector(".prompt-card");
+  assert.equal((await server.state()).store.prompts.find(p => p.id === "two").content, "My offline work must survive.");
+  assert.equal(await page.locator("#recoveryBanner").isHidden(), true);
+});
+
+test("two editing windows merge independent edits and preserve same-prompt conflicts", async (t) => {
+  const { server, page, context } = await setup(t);
+  const other = await context.newPage(); await other.goto(server.base); await other.waitForSelector(".prompt-card");
+  await t.test("independent edits are merged instead of overwritten", async () => {
+    await edit(page, "one"); await edit(other, "two");
+    await page.fill("#notesInput", "First window note"); await saved(page);
+    await other.fill("#notesInput", "Second window note"); await saved(other);
+    const { store } = await server.state();
+    assert.equal(store.prompts.find(p => p.id === "one").notes, "First window note");
+    assert.equal(store.prompts.find(p => p.id === "two").notes, "Second window note");
+  });
+  await t.test("conflicting edits block overwrite, then keep both versions", async () => {
+    await page.reload(); await other.reload(); await page.waitForSelector(".prompt-card"); await other.waitForSelector(".prompt-card");
+    await edit(page, "one"); await edit(other, "one");
+    await page.fill("#contentInput", "First writer wins the original."); await saved(page);
+    await other.fill("#contentInput", "Second writer is preserved too."); await textIncludes(other, "#saveState", "conflict");
+    assert.equal((await server.state()).store.prompts.find(p => p.id === "one").content, "First writer wins the original.");
+    await saveAfter(other, () => other.click("#recoverDraftBtn"));
+    const { store } = await server.state();
+    assert.equal(store.prompts.find(p => p.id === "one").content, "First writer wins the original.");
+    assert.ok(store.prompts.some(p => p.title.endsWith("(recovered)") && p.content === "Second writer is preserved too."));
+  });
+});
+
+test("desktop, tablet, and mobile layouts preserve navigation and content", async (t) => {
+  const { page, errors } = await setup(t);
+  for (const [name, width, height] of [["desktop", 1440, 1000], ["tablet", 820, 1180], ["mobile", 390, 844], ["small-mobile", 320, 740]]) {
+    await t.test(`${name} has no horizontal overflow`, async () => {
+      await page.setViewportSize({ width, height });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      await page.screenshot({ path: path.join(evidence, `${name}.png`) });
+      if (width <= 760) {
+        assert.equal(await page.locator(".detail-panel").isVisible(), false);
+        await page.click("#mobileFiltersBtn"); assert.equal(await page.locator("#packFilterGroup").isVisible(), true); await page.click("#mobileFiltersBtn");
+        await page.locator('[data-prompt-id="one"] .card-select').click(); assert.equal(await page.locator("#useTitle").isVisible(), true); assert.equal(await page.locator(".library-panel").isVisible(), false);
+        await page.screenshot({ path: path.join(evidence, `${name}-detail.png`) });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        await page.click("#backToLibraryBtn");
+      }
+    });
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("local builder and CLI integrations use previews, confirmation, and real HTTP execution", async (t) => {
+  const { page, server } = await setup(t);
+  await page.locator('[data-prompt-id="two"] .card-select').click(); await page.locator("#toolsPanel > summary").click();
+  await t.test("both shell commands copy with quoting intact", async () => {
+    await page.fill("#cwdInput", "/tmp/a'b");
+    await saveAfter(page, () => page.click("#copyCodexBtn")); const codex = await page.evaluate(() => navigator.clipboard.readText());
+    assert.match(codex, /codex exec/); assert.ok(codex.includes("'\"'\"'"));
+    await saveAfter(page, () => page.click("#copyClaudeBtn")); assert.match(await page.evaluate(() => navigator.clipboard.readText()), /claude --print/);
+  });
+  await t.test("builder can be previewed, cancelled, cleared, and applied", async () => {
+    await page.locator("#builderPanel > summary").click(); await page.fill("#builderGoal", "Explain a decision"); await page.fill("#builderVars", "topic");
+    await page.click("#builderDraftBtn"); await page.waitForSelector("#reviewDialog[open]"); await page.click("#reviewCancelBtn");
+    await page.click("#builderClearBtn"); assert.equal(await page.inputValue("#builderGoal"), "");
+    await page.fill("#builderGoal", "Explain a decision"); await page.click("#builderDraftBtn"); await page.click("#reviewApplyBtn"); await saved(page);
+    assert.match(await page.inputValue("#contentInput"), /Goal: Explain a decision/);
+    await page.click("#useModeBtn");
+  });
+  await t.test("Codex and Claude only execute after explicit confirmation", async () => {
+    await page.fill("#cwdInput", server.directory);
+    for (const [mode, expected] of [["#codexModeBtn", "codex"], ["#claudeModeBtn", "claude"]]) {
+      await page.click(mode); await page.click("#runBtn"); await page.click("#confirmCancelBtn");
+      assert.equal(await page.locator("#runOutput").isHidden(), expected === "codex");
+      await page.click("#runBtn"); await page.click("#confirmAcceptBtn"); await textIncludes(page, "#runOutput", `"tool":"${expected}"`); await saved(page);
+    }
+    assert.ok((await server.state()).store.prompts.find(p => p.id === "two").useCount >= 2);
+  });
+});
+
+test("large library is progressively rendered while search covers all prompts", async (t) => {
+  const { page, server } = await setup(t);
+  const state = await server.state();
+  for (let i = 0; i < 130; i++) state.store.prompts.push({ ...state.store.prompts[1], id: `scale-${i}`, title: `Prompt ${i}` });
+  const response = await fetch(`${server.base}/api/state`, { method: "PUT", headers: mutationHeaders(state), body: JSON.stringify(state.store) }); assert.equal(response.status, 200);
+  await page.reload(); await page.waitForSelector(".prompt-card"); assert.equal(await page.locator(".prompt-card").count(), 60);
+  await page.locator('[data-empty-action="more"]').click(); assert.equal(await page.locator(".prompt-card").count(), 120);
+  await page.fill("#searchInput", "Prompt 129"); assert.equal(await page.locator(".prompt-card").count(), 1);
+});
+
+test("saves queue edits that arrive while an earlier save is in flight", async (t) => {
+  const { page, server } = await setup(t);
+  await edit(page, "two");
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let first = true;
+  await page.route("**/api/state", async route => {
+    if (route.request().method() === "PUT" && first) { first = false; await gate; }
+    await route.continue();
+  });
+  const firstRequest = page.waitForRequest(request => request.method() === "PUT");
+  await page.fill("#contentInput", "The first edit."); await firstRequest;
+  await page.fill("#contentInput", "The second edit must win."); release(); await saved(page);
+  await page.reload(); await page.waitForSelector(".prompt-card");
+  assert.equal((await server.state()).store.prompts.find(p => p.id === "two").content, "The second edit must win.");
+});
+
+test("date added, last edit, and revisions persist and are visible outside editing", async (t) => {
+  const { page, server } = await setup(t);
+  await page.locator('[data-prompt-id="two"] .card-select').click();
+  const original = (await server.state()).store.prompts.find(p => p.id === "two");
+  await t.test("added and edited show full persisted timestamps", async () => {
+    assert.equal(await page.locator("#addedAt").getAttribute("datetime"), original.createdAt);
+    assert.equal(await page.locator("#editedAt").getAttribute("datetime"), original.updatedAt);
+    assert.match(await page.locator("#editedAt").innerText(), /2026/);
+    await saveAfter(page, () => page.click("#copyPromptBtn"));
+    assert.equal((await server.state()).store.prompts.find(p => p.id === "two").updatedAt, original.updatedAt);
+    await page.click("#favoriteBtn"); await saved(page);
+    assert.equal((await server.state()).store.prompts.find(p => p.id === "two").updatedAt, original.updatedAt);
+  });
+  await t.test("organization-only edits create a revision without changing date added", async () => {
+    await edit(page); await page.fill("#collectionInput", "My research"); await saved(page);
+    await page.fill("#notesInput", "Context to preserve in history"); await saved(page);
+    await page.click("#useModeBtn");
+    const edited = (await server.state()).store.prompts.find(p => p.id === "two");
+    assert.equal(edited.createdAt, original.createdAt); assert.notEqual(edited.updatedAt, original.updatedAt);
+    assert.ok(edited.versions.length >= 2);
+    assert.equal(await page.locator("#editedAt").getAttribute("datetime"), edited.updatedAt);
+    await page.locator("#historyPanel > summary").click(); assert.ok(await page.locator(".version-row").count() >= 2);
+    assert.ok(await page.locator(".version-row > div > time").first().getAttribute("datetime"));
+    await page.reload(); await page.waitForSelector(".prompt-card");
+    assert.equal(await page.locator("#addedAt").getAttribute("datetime"), original.createdAt);
+    await page.locator("#historyPanel > summary").click(); assert.ok(await page.locator(".version-row").count() >= 2);
+  });
+  await t.test("restoring preserves creation date and records the new edit timestamp", async () => {
+    const before = (await server.state()).store.prompts.find(p => p.id === "two");
+    await page.locator(".version-row:visible").last().locator("button").click(); await saveAfter(page, () => page.click("#compareRestoreBtn"));
+    const restored = (await server.state()).store.prompts.find(p => p.id === "two");
+    assert.equal(restored.createdAt, original.createdAt); assert.notEqual(restored.updatedAt, before.updatedAt);
+    assert.equal(restored.collection, original.collection);
+    assert.ok(restored.versions.some(v => v.notes === "Context to preserve in history"));
+  });
+  await t.test("manual checkpoints, export, and re-import retain all history and dates", async () => {
+    await page.click("#saveVersionBtn"); await saved(page);
+    const checkpoint = (await server.state()).store.prompts.find(p => p.id === "two");
+    await page.click("#settingsBtn"); const downloadPromise = page.waitForEvent("download"); await page.click("#exportBtn");
+    const exported = JSON.parse(await readFile(await (await downloadPromise).path(), "utf8")); await page.click("#settingsCloseBtn");
+    const row = exported.prompts.find(p => p.id === "two"); row.title = "Imported with history";
+    await page.locator("#importFile").setInputFiles({ name: "history.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ prompts: [row] })) });
+    await saveAfter(page, () => page.click("#confirmAcceptBtn"));
+    const imported = (await server.state()).store.prompts.find(p => p.title === "Imported with history");
+    assert.equal(imported.createdAt, checkpoint.createdAt); assert.equal(imported.updatedAt, checkpoint.updatedAt);
+    assert.equal(imported.versions.length, checkpoint.versions.length);
+    assert.deepEqual(imported.versions.map(v => v.updatedAt), checkpoint.versions.map(v => v.updatedAt));
+  });
+});
+
+test("missing CLI and repeat load errors remain usable, without unhandled exceptions", async (t) => {
+  const { page, server, context } = await setup(t, { tools: false });
+  await page.locator('[data-prompt-id="two"] .card-select').click(); await page.locator("#toolsPanel > summary").click();
+  assert.equal(await page.locator("#runBtn").isDisabled(), true);
+  assert.match(await page.locator("#toolStatus").innerText(), /not installed/);
+  const broken = await context.newPage(); const errors = []; broken.on("pageerror", e => errors.push(e.message));
+  await broken.route("**/api/state", route => route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"test failure"}' }));
+  await broken.goto(server.base); await textIncludes(broken, "#saveState", "Load failed");
+  await broken.click("#retrySaveBtn"); await textIncludes(broken, "#saveState", "Load failed");
+  await broken.unroute("**/api/state"); await broken.click("#retrySaveBtn"); await broken.waitForSelector(".prompt-card");
+  assert.deepEqual(errors, []);
+});
+
+test("revision comparison previews every editable field before a reversible restore", async (t) => {
+  const { page, server, errors, external } = await setup(t, { audit: true });
+  const state = await server.state(), prompt = state.store.prompts.find(p => p.id === "two");
+  Object.assign(prompt, { title: "Research brief", content: "Write a concise summary.\nUse verified sources.\nEnd with three bullets.", collection: "Research", tags: ["research", "weekly"], notes: "Cite every source." });
+  const original = { ...prompt, tags: [...prompt.tags] };
+  prompt.versions = [
+    { ...original, id: "compare-target", label: "Before simplifying", title: "Research memo", content: "Write a detailed summary.\nUse verified sources.\nEnd with five bullets.", collection: "Writing", tags: ["writing", "weekly"], notes: "", createdAt: prompt.createdAt },
+    { ...original, id: "compare-identical", label: "Identical checkpoint" },
+    { ...original, id: "compare-spaces", label: "Whitespace checkpoint", content: original.content.replace("a concise", "a  concise") },
+    { ...original, id: "compare-html", label: "Literal HTML", content: '<img src=x onerror="window.injected=true">\n<script>window.injected=true</script>' },
+    { ...original, id: "compare-large", label: "Large replacement", content: "completely different text ".repeat(7000) },
+  ];
+  assert.equal((await fetch(`${server.base}/api/state`, { method: "PUT", headers: mutationHeaders(state), body: JSON.stringify(state.store) })).status, 200);
+  await page.reload(); await page.waitForSelector(".prompt-card"); await page.locator('[data-prompt-id="two"] .card-select').click();
+  await page.locator("#historyPanel > summary").click();
+  const open = () => page.click('[data-compare-version-id="compare-target"]');
+  await t.test("all changed fields, word highlights, clear direction, and cancel are non-destructive", async () => {
+    const before = await server.state();
+    await open();
+    assert.equal(await page.locator("#compareDialog").isVisible(), true);
+    assert.equal(await page.locator("#compareSummary").innerText(), "5 of 5 fields changed");
+    assert.deepEqual(await page.locator("[data-diff-field]").evaluateAll(nodes => nodes.map(n => n.dataset.diffField)), ["title", "content", "collection", "tags", "notes"]);
+    assert.match(await page.locator('[data-diff-field="content"] del').allTextContents().then(t => t.join(" ")), /concise.*three/);
+    assert.match(await page.locator('[data-diff-field="content"] ins').allTextContents().then(t => t.join(" ")), /detailed.*five/);
+    assert.match(await page.locator('[data-diff-field="notes"]').innerText(), /Cite every source.*Empty/s);
+    assert.match(await page.locator("#compareCurrentDate").innerText(), /Last edited/);
+    assert.match(await page.locator("#compareSavedDate").innerText(), /Saved.*2026/);
+    await page.keyboard.press("Control+n"); assert.equal(await page.locator("#captureDialog").isVisible(), false);
+    await page.keyboard.press("Control+Enter");
+    await page.click("#compareCancelBtn");
+    assert.deepEqual((await server.state()).store, before.store);
+    await open(); await page.keyboard.press("Escape"); assert.equal(await page.locator("#compareDialog").isVisible(), false);
+  });
+  await t.test("identical revisions disable restore and unchanged fields are optional", async () => {
+    await open(); await page.selectOption("#compareVersionSelect", "compare-identical");
+    assert.match(await page.locator("#compareSummary").innerText(), /No differences/);
+    assert.equal(await page.locator("#compareRestoreBtn").isDisabled(), true);
+    assert.equal(await page.locator("#compareFields").isHidden(), true);
+    await page.check("#compareUnchanged"); assert.equal(await page.locator("[data-diff-field]").count(), 5);
+    assert.equal(await page.locator("#compareFields ins, #compareFields del").count(), 0);
+    await page.uncheck("#compareUnchanged"); await page.selectOption("#compareVersionSelect", "compare-spaces");
+    assert.equal(await page.locator("[data-diff-field]").count(), 1);
+    assert.ok(await page.locator(".diff-whitespace").count());
+    assert.equal(await page.locator("#compareRestoreBtn").isDisabled(), false);
+  });
+  await t.test("arbitrary markup is literal and large replacements remain complete", async () => {
+    await page.selectOption("#compareVersionSelect", "compare-html");
+    assert.match(await page.locator('[aria-label="Prompt: after restore"]').innerText(), /<img src=x onerror=/);
+    assert.equal(await page.locator("#compareFields img, #compareFields script").count(), 0);
+    assert.equal(await page.evaluate(() => window.injected), undefined);
+    await page.selectOption("#compareVersionSelect", "compare-large");
+    assert.equal((await page.locator('[aria-label="Prompt: after restore"]').textContent()).length, "completely different text ".repeat(7000).length);
+    await page.selectOption("#compareVersionSelect", "compare-target");
+  });
+  await t.test("desktop and narrow screens remain scrollable with reachable actions", async () => {
+    const axePath = process.env.PROMPT_KEEPER_AXE_PATH || require.resolve("axe-core/axe.min.js");
+    await page.addScriptTag({ path: axePath });
+    for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }, { width: 320, height: 740 }]) {
+      await page.setViewportSize(viewport);
+      assert.equal(await page.locator("#compareDialog").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      const footer = await page.locator("#compareRestoreBtn").boundingBox();
+      assert.ok(footer.y >= 0 && footer.y + footer.height <= viewport.height);
+      const violations = await page.evaluate(async () => (await axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa"] } })).violations.map(v => ({ id: v.id, targets: v.nodes.map(n => n.target) })));
+      assert.deepEqual(violations, []);
+      await page.screenshot({ path: path.join(evidence, `comparison-${viewport.width}.png`) });
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+  });
+  await t.test("a changed prompt must be reviewed again before restoring", async () => {
+    await saveAfter(page, () => page.evaluate(() => {
+      const input = document.querySelector("#notesInput"); input.value = "New context while reviewing"; input.dispatchEvent(new Event("input", { bubbles: true }));
+    }));
+    await page.click("#compareRestoreBtn");
+    assert.equal(await page.locator("#compareDialog").isVisible(), true);
+    assert.match(await page.locator("#compareNotice").innerText(), /changed while you were comparing/);
+    assert.equal((await server.state()).store.prompts.find(p => p.id === "two").notes, "New context while reviewing");
+    const before = (await server.state()).store.prompts.find(p => p.id === "two");
+    await saveAfter(page, () => page.click("#compareRestoreBtn"));
+    const restored = (await server.state()).store.prompts.find(p => p.id === "two");
+    for (const key of ["title", "content", "collection", "tags", "notes"]) assert.deepEqual(restored[key], prompt.versions[0][key]);
+    assert.equal(restored.createdAt, before.createdAt);
+    assert.ok(restored.versions.some(version => version.notes === before.notes && version.content === before.content));
+    await page.reload(); await page.waitForSelector(".prompt-card");
+    assert.equal(await page.locator("#useTitle").innerText(), "Research memo");
+    assert.equal((await server.state()).store.prompts.find(p => p.id === "two").content, restored.content);
+  });
+  await t.test("Trash permits comparison but never restores a revision", async () => {
+    await page.locator("#promptMenu > summary").click(); await page.click("#deleteBtn"); await saved(page);
+    await page.locator('[data-view="trash"]').click();
+    if (!await page.locator("#historyPanel").evaluate(el => el.open)) await page.locator("#historyPanel > summary").click();
+    await page.click('[data-compare-version-id="compare-identical"]');
+    assert.equal(await page.locator("#compareRestoreBtn").isDisabled(), true);
+    assert.match(await page.locator("#compareRestoreBtn").getAttribute("title"), /Trash/);
+    await page.click("#compareCloseBtn");
+  });
+  assert.deepEqual(errors, []); assert.deepEqual(external, []);
+});
+
+test("history pagination retains older revisions and clipboard failures do not count as use", async (t) => {
+  const { page, server, errors } = await setup(t);
+  const state = await server.state(), prompt = state.store.prompts.find(p => p.id === "two");
+  prompt.versions = Array.from({ length: 100 }, (_, index) => ({ id: `older-${index}`, label: `Revision ${index + 1}`, title: prompt.title, content: `Saved text ${index}`, collection: prompt.collection, tags: prompt.tags, notes: "Historical note", createdAt: prompt.createdAt, updatedAt: prompt.updatedAt }));
+  assert.equal((await fetch(`${server.base}/api/state`, { method: "PUT", headers: mutationHeaders(state), body: JSON.stringify(state.store) })).status, 200);
+  await page.reload(); await page.waitForSelector(".prompt-card"); await page.locator('[data-prompt-id="two"] .card-select').click();
+  await page.locator("#historyPanel > summary").click(); assert.equal(await page.locator(".version-row").count(), 10); assert.equal(await page.locator("#versionCount").innerText(), "100");
+  await page.click("[data-more-versions]"); assert.equal(await page.locator(".version-row").count(), 20);
+  await page.locator(".version-row details > summary").first().click(); assert.match(await page.locator(".revision-notes").first().innerText(), /Historical note/);
+  await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => { throw new Error("denied"); } } }); document.execCommand = () => false; });
+  await page.click("#copyPromptBtn"); await textIncludes(page, "#toastMessage", "Copy failed");
+  assert.equal((await server.state()).store.prompts.find(p => p.id === "two").useCount, 0); assert.deepEqual(errors, []);
+});
+
+test("automated accessibility checks cover library, editor, settings, and mobile", async (t) => {
+  const { page } = await setup(t, { audit: true });
+  const axePath = process.env.PROMPT_KEEPER_AXE_PATH || require.resolve("axe-core/axe.min.js");
+  await page.addScriptTag({ path: axePath });
+  const audit = async (label) => {
+    const violations = await page.evaluate(async () => (await axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa"] } })).violations.map(v => ({ id: v.id, targets: v.nodes.map(n => n.target) })));
+    assert.deepEqual(violations, [], `${label}: ${JSON.stringify(violations)}`);
+  };
+  await t.test("library use view", () => audit("use"));
+  await page.click("#editToggleBtn"); await t.test("editor", () => audit("edit"));
+  await page.click("#settingsBtn"); await t.test("settings", () => audit("settings")); await page.click("#settingsCloseBtn");
+  await page.setViewportSize({ width: 390, height: 844 }); await t.test("mobile", () => audit("mobile"));
+});
+
+test("quick launcher searches, fills variables, copies, and supports keyboard and small screens", async t => {
+  const { page, server, errors } = await setup(t, { audit: true });
+  await page.keyboard.press("Control+k"); await page.waitForSelector("#launcherDialog[open]");
+  assert.equal(await page.locator("#launcherSearch").evaluate(el => el === document.activeElement), true);
+  await page.fill("#launcherSearch", "explanation"); await page.press("#launcherSearch", "Enter");
+  assert.equal(await page.locator("#launcherPromptTitle").innerText(), "A clear explanation");
+  await saveAfter(page, () => page.click("#launcherCopyBtn"));
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Explain this clearly. Do not invent facts.");
+  assert.equal((await server.state()).store.prompts.find(p => p.id === "two").useCount, 1);
+  await page.click("#launcherBackBtn"); await page.fill("#launcherSearch", "company"); await page.press("#launcherSearch", "Enter");
+  assert.equal(await page.locator("#launcherCopyBtn").isDisabled(), true);
+  await page.fill('[data-launcher-var="company"]', "Acme"); await page.fill('[data-launcher-var="audience"]', "investors");
+  assert.match(await page.locator("#launcherPreview").innerText(), /Research Acme for investors/);
+  await saveAfter(page, () => page.locator("#launcherDialog").press("Control+Enter"));
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /Research Acme for investors/);
+  assert.match((await server.state()).store.prompts.find(p => p.id === "one").content, /\{\{company\}\}/);
+  await page.click("#launcherBackBtn"); await page.fill("#launcherSearch", "no-such-prompt-836");
+  assert.equal(await page.locator("#launcherResults [role=option]").count(), 0);
+  assert.equal(await page.locator("#launcherStatus").innerText(), "No matching prompts");
+  await page.fill("#launcherSearch", ""); await page.press("#launcherSearch", "ArrowDown");
+  assert.equal(await page.locator("#launcherSearch").getAttribute("aria-activedescendant"), "launcher-result-1");
+  await page.press("#launcherSearch", "ArrowUp");
+  const axePath = process.env.PROMPT_KEEPER_AXE_PATH || require.resolve("axe-core/axe.min.js");
+  await page.addScriptTag({ path: axePath });
+  for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }, { width: 320, height: 740 }]) {
+    await page.setViewportSize(viewport);
+    assert.equal(await page.locator("#launcherDialog").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    const violations = await page.evaluate(async () => (await axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa"] } })).violations.map(v => v.id));
+    assert.deepEqual(violations, []);
+    await page.screenshot({ path: path.join(evidence, `launcher-${viewport.width}.png`) });
+  }
+  await page.keyboard.press("Escape"); assert.equal(await page.locator("#launcherDialog").isVisible(), false);
+  await page.goto(`${server.base}/?launcher=1`); await page.waitForSelector("#launcherDialog[open]");
+  assert.equal(await page.locator("#app").isVisible(), false);
+  await page.fill("#launcherSearch", "explanation"); await page.press("#launcherSearch", "Enter");
+  await page.evaluate(() => { window.bridgeMessages = []; window.webkit = { messageHandlers: { promptKeeper: { postMessage: message => { window.bridgeMessages.push(message.type); if (message.type === "copy") window.dispatchEvent(new CustomEvent("promptKeeperCopy", { detail: { requestId: message.requestId, ok: true } })); } } } }; });
+  await saveAfter(page, () => page.click("#launcherCopyBtn"));
+  assert.deepEqual(await page.evaluate(() => window.bridgeMessages), ["copy", "dismiss"]);
+  assert.deepEqual(errors, []);
+});
+
+test("dated backup review and restore keep newer prompts recoverable", async t => {
+  const { page, server, errors } = await setup(t, { audit: true });
+  await page.click("#settingsBtn"); await page.click("#openBackupsBtn");
+  await textIncludes(page, "#backupsStatus", "Last backup");
+  const made = page.waitForResponse(r => r.url().endsWith("/api/backups") && r.request().method() === "POST" && r.status() === 201);
+  await page.click("#backupNowBtn"); const backup = (await (await made).json()).backup;
+  await textIncludes(page, "#backupsList", "Manual backup"); await page.click("#backupsCloseBtn");
+  await edit(page, "one"); await saveAfter(page, () => page.fill("#titleInput", "Changed after backup"));
+  await createPrompt(page, "Newer prompt", "Keep this newer prompt safely."); await saved(page);
+  await page.click("#settingsBtn"); await page.click("#openBackupsBtn");
+  await page.locator(`[data-review-backup="${backup.id}"]`).click();
+  await textIncludes(page, "#backupReviewSummary", "1 changed");
+  assert.match(await page.locator("#backupReviewSummary").innerText(), /1 moved to Trash/);
+  assert.match(await page.locator("#backupReviewPrompts").innerText(), /Company brief.*Change.*Newer prompt.*Keep in Trash/s);
+  await page.screenshot({ path: path.join(evidence, "backup-review.png") });
+  const before = await server.state(); await page.click("#backupsCloseBtn"); assert.deepEqual((await server.state()).store, before.store);
+  await page.click("#settingsBtn"); await page.click("#openBackupsBtn"); await page.locator(`[data-review-backup="${backup.id}"]`).click();
+  const restored = page.waitForResponse(r => r.url().endsWith("/restore") && r.request().method() === "POST");
+  await page.click("#restoreBackupBtn"); assert.equal((await restored).status(), 200);
+  await page.waitForSelector("#backupsDialog", { state: "hidden" });
+  const after = await server.state();
+  assert.equal(after.store.prompts.find(p => p.id === "one").title, "Company brief");
+  assert.ok(after.store.prompts.find(p => p.title === "Newer prompt").deletedAt);
+  assert.ok(after.store.prompts.find(p => p.id === "one").versions.some(v => v.title === "Changed after backup"));
+  await page.reload(); await page.waitForSelector(".prompt-card");
+  assert.equal((await server.state()).store.prompts.length, 3); assert.deepEqual(errors, []);
+});
+
+test("backup recovery works even when the normal library cannot load", async t => {
+  const { page, server } = await setup(t);
+  const state = await server.state();
+  const backup = (await (await fetch(`${server.base}/api/backups`, { method: "POST", headers: mutationHeaders(state), body: "{}" })).json()).backup;
+  const db = new DatabaseSync(path.join(server.data, "library.sqlite")); db.prepare("UPDATE prompts SET payload=? WHERE id='one'").run("{broken"); db.close();
+  await page.reload(); await textIncludes(page, "#saveState", "Load failed");
+  assert.equal(await page.locator("#newPromptBtn").isDisabled(), true);
+  await page.click("#settingsBtn"); await page.click("#openBackupsBtn"); await page.locator(`[data-review-backup="${backup.id}"]`).click();
+  await page.waitForSelector("#backupReviewView", { state: "visible" });
+  assert.match(await page.locator("#backupRestoreSafety").innerText(), /damaged database will be preserved/);
+  await page.click("#restoreBackupBtn"); await page.waitForSelector("#backupsDialog", { state: "hidden" }); await page.waitForSelector(".prompt-card");
+  assert.deepEqual((await server.state()).store, state.store);
+});
+
+test("editing sessions group checkpoints without deleting or inflating save payloads", async t => {
+  const { page, server } = await setup(t);
+  const bodies = [];
+  page.on("request", request => { if (request.url().endsWith("/api/state") && request.method() === "PUT") bodies.push(request.postDataJSON()); });
+  await edit(page, "two");
+  await saveAfter(page, () => page.fill("#contentInput", "First persisted edit"));
+  await saveAfter(page, () => page.fill("#notesInput", "Second persisted edit"));
+  const current = (await server.state()).store.prompts.find(p => p.id === "two");
+  assert.ok(current.versions.length >= 2);
+  assert.equal(new Set(current.versions.map(v => v.sessionId)).size, 1);
+  assert.equal(bodies.at(-1).changes.length, 1); assert.equal(bodies.at(-1).changes[0].versions.length, 0);
+  await page.locator("#historyPanel > summary").click();
+  assert.equal(await page.locator(".history-session").count(), 1);
+  assert.equal(await page.locator(".version-row:visible").count(), 1);
+  await page.locator(".session-checkpoints > summary").click();
+  assert.equal(await page.locator(".version-row:visible").count(), current.versions.length);
+  await page.locator(".version-row:visible [data-compare-version-id]").last().click();
+  assert.equal(await page.locator("#compareDialog").isVisible(), true);
+});
+
+test("native export waits for an actual save acknowledgement and respects cancellation", async t => {
+  const { page } = await setup(t);
+  await page.evaluate(() => {
+    window.exportStatus = "cancelled";
+    window.exports = [];
+    window.webkit = { messageHandlers: { promptKeeper: { postMessage: message => {
+      if (message.type !== "export") return;
+      window.exports.push({ filename: message.filename, count: JSON.parse(message.text).prompts.length });
+      window.dispatchEvent(new CustomEvent("promptKeeperExport", { detail: { requestId: message.requestId, status: window.exportStatus } }));
+    } } } };
+  });
+  await page.click("#settingsBtn"); await page.click("#exportBtn");
+  assert.notEqual(await page.locator("#toastMessage").textContent(), "Library exported");
+  await page.evaluate(() => { window.exportStatus = "saved"; }); await page.click("#exportBtn");
+  await textIncludes(page, "#toastMessage", "Library exported");
+  const exports = await page.evaluate(() => window.exports);
+  assert.equal(exports.length, 2); assert.equal(exports[0].count, 2); assert.match(exports[0].filename, /^prompt-keeper-\d{4}-\d{2}-\d{2}\.json$/);
+});
+
+test("native library handoff refreshes new prompts after a prior launcher selection", async t => {
+  const { page, server } = await setup(t);
+  await page.click("#quickLaunchBtn"); await page.locator('[data-launcher-id="two"]').click(); await page.click("#launcherCloseBtn");
+  const state = await server.state();
+  const prompt = { ...state.store.prompts[1], id: "native-new", title: "New native handoff", versions: [] };
+  const response = await fetch(`${server.base}/api/state`, { method: "PUT", headers: mutationHeaders(state), body: JSON.stringify({ changes: [prompt] }) });
+  assert.equal(response.status, 200);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("promptKeeperLibraryShown", { detail: { promptId: "native-new" } })));
+  await textIncludes(page, "#useTitle", "New native handoff");
+});

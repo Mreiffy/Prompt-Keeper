@@ -1,0 +1,52 @@
+# Prompt Keeper
+
+A private desktop prompt library built around find, fill, and copy. Requires Node 22.13+ with its bundled SQLite support. No account, cloud service, or runtime npm dependencies are required.
+
+- Choose a prompt, fill its blanks, and copy the finished text.
+- Both `{{company}}` and `[COMPANY]` work. Matching names share one input, regardless of case. Square-bracket names must be uppercase; Markdown links remain literal. `[COMPANY's]` uses the same company input and adds the possessive.
+- Missing inputs are listed and must be filled before copying or running.
+- New prompt opens a small name-and-paste form. Collections, tags, and notes are available in the Edit tab. Existing packs are now called collections; their data is unchanged.
+- Favorites and Recent are at the top of navigation. The default library sort favors favorites, then recent use. Recent always sorts by last use.
+- Use prompt and Edit are separate tabs. On smaller screens, selecting a prompt opens its workspace; the back button returns to the library. Filters remain available beside the library heading.
+- Date added is immutable for existing prompts. Last edited tracks changes to the name, prompt, collection, tags, or notes, not copying, running, favoriting, checkpoints, or Trash actions. Both full timestamps are visible below the prompt.
+- Revision history is accessible from Use and Edit. The server saves the previous revision on persisted edits, including organization/notes changes. Builder, Refine, and Restore also keep a prior version. Editing sessions group their checkpoints without deleting them; expand a session to compare intermediate states. A new session starts in a new window or after five minutes without editing. Older groups are paged, not silently deleted. Recorded dates and complete history remain in exports and backups.
+- Quick launcher is available from the header and Cmd/Ctrl+K. Search across names, tags, collections, and text; fill inputs; copy. The native macOS app also offers Control+Option+Space and a menu-bar entry while it is running. Copying from its floating launcher returns focus to the previous app. The shortcut does not require Accessibility access; if registration fails, the menu reports it as unavailable.
+- Compare any saved revision with the current prompt before restoring. The review highlights removed and added words across the name, prompt, collection, tags, and private notes. Whitespace-only changes have visible markers. Unchanged fields are hidden by default; identical revisions cannot be restored. Current content is kept in history on restore.
+- Move to Trash preserves the prompt and history. Restore it from Trash. There is no permanent-delete action.
+- Refine and Builder show a reviewable preview before changing any text. They use local templates, not an AI model. Refine does not repeatedly nest an already-structured prompt.
+- Discover searches a bundled curated template catalog, not the live internet. It shows which templates are already saved and avoids duplicates.
+- Tools & integrations contains command copying and local Codex/Claude execution. Run is disabled when a CLI is missing, requires confirmation, and uses the CLI's existing authentication. Provider usage may apply. Runs are serialized and limited to 10 minutes and 1 MB of output.
+- Moving a prompt to Trash offers Undo. History is kept; there is no permanent-delete action.
+- Workspace settings contains Backups and JSON import/export. Import validates the file, previews the count, deduplicates, and adds prompts without replacing the library. Export includes Trash and history. JSON import limit: 5 MB; individual mutation request limit: 8 MB. Accumulated history is no longer limited to 8 MB. For large libraries, use Backups for recovery rather than re-importing a JSON export larger than the import limit.
+
+Shortcuts: Cmd/Ctrl+K for Quick launcher, Cmd/Ctrl+N for capture, Cmd/Ctrl+S to save, Cmd/Ctrl+Enter to copy from Use or the launcher, Escape to close the launcher or exit Focus. Launcher results also support Up/Down and Enter.
+
+Run `node server.mjs`, then open http://127.0.0.1:5179. `PORT` or `PROMPT_KEEPER_PORT` selects the port, `PROMPT_KEEPER_DATA_DIR` selects the data directory, and `PROMPT_KEEPER_WORKDIR` selects the default CLI working directory. The installed desktop app uses `~/Library/Application Support/Prompt Keeper/data`.
+
+## Reliability And Privacy
+
+- Autosave queues edits made during a pending request. Failed edits remain in the window and in browser recovery storage when available. Reloading offers a recovery draft. Recovery data stays local to that browser profile and origin.
+- Simultaneous windows use revision checks. Edits to different prompts merge; competing edits to the same prompt require keeping both versions. A recovered copy is added instead of silently overwriting either version.
+- Storage uses a private SQLite database (`library.sqlite`) with transactional writes, WAL, and full synchronization. Immutable revision contents are stored once. The browser sends changed prompts and new revisions only, rather than resending historical text on every save. Device recovery drafts also reference already-saved revision IDs to conserve browser storage.
+- On the first launch after upgrading, the original `prompts.json` is read without modifying it. A verified compressed migration backup is created before database initialization. An incomplete or unreadable existing database is never silently replaced by a starter library.
+- Backups are created automatically on launch and at most once per UTC day while running, checked hourly and before saves. They are compressed, checksum-verified on review, and stored under the data directory in `backups/`. Back up now creates an additional manual snapshot. No dated backups are automatically deleted.
+- Backups > Review shows affected prompt names/counts before restoring. A healthy current library is backed up first; prompts absent from the selected backup remain recoverable in Trash. Existing revision history is retained. If the database is unreadable, recovery preserves the damaged database files in a separate `recovery-original-*` directory. A stale review cannot overwrite newer changes.
+- Backups are on this device, not off-device disaster recovery. Keep an occasional export or copy of the data folder elsewhere. Backup failures are reported; no provider or cloud service is involved.
+- Saved revision records cannot be overwritten or omitted by an incomplete client. Legacy revisions without an original edit timestamp retain their recorded save date; unknown dates are not fabricated.
+- The server binds only to loopback. It checks request Host/Origin, requires an in-memory mutation token, validates payloads, and serves only an explicit public asset list. Prompt data and server source are not static public files.
+- Icons are vendored from Lucide 0.468.0; revision comparisons use vendored jsdiff 9.0.0, with licenses included. No third-party script or font is fetched at runtime.
+- This is intentionally not an internet-facing or multi-user SaaS. The native AppKit/WebKit shell is a local build, not a notarized distribution. Its clipboard bridge accepts only the app's own loopback origin and never loads external content with access to that bridge. CLI accounts and provider behavior must be configured separately.
+
+## Native Desktop Build
+
+`zsh desktop/build-native.zsh OUTPUT_DIRECTORY` compiles the macOS executable using Xcode command-line tools. Bundle that executable as `Contents/MacOS/Prompt Keeper`, the web sources including `storage.mjs` under `Contents/Resources/prompt-keeper`, `PromptKeeper.icns` as `Contents/Resources/PromptKeeper-Blue.icns`, and `desktop/Info.plist` as `Contents/Info.plist`. The original shell launcher is retained in source as a fallback. The native app has a regular library window and a separate floating quick launcher. Closing windows leaves the app and shortcut available; Quit unregisters the shortcut and leaves the local server running for other open clients.
+
+For isolated previews, the native app honors `PROMPT_KEEPER_PORT`, `PROMPT_KEEPER_DATA_DIR`, `--url-port`, and the optional plist keys `PromptKeeperPort` / `PromptKeeperDataDirectory`. Release bundles should omit preview-only plist keys.
+
+## Verification
+
+`npm test` runs isolated server/security/storage/backup regressions using only Node. For browser QA, run `npm ci`, `npx playwright install chromium`, then `npm run test:browser`. Dev-only dependencies are pinned in the lockfile; the app itself still starts with plain Node. Node 22 may print an experimental SQLite API warning; its SQLite module is unflagged starting with [Node 22.13](https://nodejs.org/en/blog/release/v22.13.0).
+
+Tests use disposable stores and fake CLI executables. They never run paid models or modify the installed prompt library. Browser tests cover reload persistence, actual browser clipboard copying, import/export, history, builder/refinement, Trash, save failures, conflicting windows, responsive layouts, and automated accessibility checks. Screenshots default to `/tmp/prompt-keeper-qa`.
+
+For a bundled existing test runtime, `PROMPT_KEEPER_PLAYWRIGHT_MODULE` may point to a Playwright ESM entry and `PROMPT_KEEPER_AXE_PATH` to `axe.min.js`. `PROMPT_KEEPER_QA_DIR` sets the screenshot directory.

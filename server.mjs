@@ -1,0 +1,494 @@
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { LibraryStorage } from "./storage.mjs";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DATA_DIR = process.env.PROMPT_KEEPER_DATA_DIR
+  ? path.resolve(process.env.PROMPT_KEEPER_DATA_DIR)
+  : path.join(__dirname, "data");
+const HOST = process.env.PROMPT_KEEPER_HOST || "127.0.0.1";
+const PORT = Number(process.env.PORT || process.env.PROMPT_KEEPER_PORT || 5179);
+const DEFAULT_CWD = process.env.PROMPT_KEEPER_WORKDIR || process.cwd();
+const MAX_BODY_BYTES = 8_000_000;
+const RUN_TIMEOUT_MS = 10 * 60 * 1000;
+const MAX_OUTPUT_BYTES = 1_000_000;
+const SESSION_TOKEN = randomBytes(32).toString("hex");
+let running = false;
+
+if (!["127.0.0.1", "localhost", "::1"].includes(HOST)) {
+  throw new Error("Prompt Keeper is a private desktop app and must bind to a loopback address.");
+}
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+const SECURITY_HEADERS = {
+  "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  "Cache-Control": "no-store",
+};
+const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+};
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function starterStore() {
+  const now = nowIso();
+  return {
+    version: 2,
+    prompts: [
+      {
+        id: "prompt-refactor-map",
+        title: "Refactor map",
+        content:
+          "Inspect {{path}} and propose the smallest refactor that improves clarity without changing behavior. Return risks, exact files, and the test plan.",
+        collection: "Code",
+        tags: ["code", "review", "planning"],
+        notes: "Good first pass before touching a messy module.",
+        favorite: true,
+        createdAt: now,
+        updatedAt: now,
+        lastUsedAt: "",
+        useCount: 0,
+      },
+      {
+        id: "prompt-bug-hunt",
+        title: "Bug hunt",
+        content:
+          "Find the root cause of {{symptom}} in this repo. Do not patch until you can name the failing path, the responsible state transition, and a focused regression test.",
+        collection: "Debugging",
+        tags: ["debugging", "code"],
+        notes: "",
+        favorite: false,
+        createdAt: now,
+        updatedAt: now,
+        lastUsedAt: "",
+        useCount: 0,
+      },
+      {
+        id: "prompt-product-critique",
+        title: "Product critique",
+        content:
+          "Critique {{feature}} as if you were the most impatient expert user. Rank the top five UX failures by damage, then propose concrete interface changes.",
+        collection: "Product",
+        tags: ["product", "design"],
+        notes: "Useful when a screen feels fine but still lacks force.",
+        favorite: false,
+        createdAt: now,
+        updatedAt: now,
+        lastUsedAt: "",
+        useCount: 0,
+      },
+    ],
+  };
+}
+
+function cleanString(value, fallback = "") {
+  return typeof value === "string" ? value : fallback;
+}
+
+function cleanCollection(value) {
+  const collection = cleanString(value).trim().slice(0, 80);
+  return collection || "General";
+}
+
+function cleanTags(value) {
+  const tags = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+  return [...new Set(tags.filter((v) => typeof v === "string").flatMap((v) => v.split(",")).map((tag) => tag.trim().replace(/^#+/, "").replace(/\s+/g, " ").toLowerCase().slice(0, 40)).filter(Boolean))].slice(0, 50);
+}
+
+function cleanDate(value, fallback = "") {
+  return typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : fallback;
+}
+
+function inferCollection(raw, tags) {
+  if (cleanString(raw?.collection).trim()) return cleanCollection(raw.collection);
+  const corpus = [cleanString(raw?.title), cleanString(raw?.content), tags.join(" ")].join(" ").toLowerCase();
+  if (corpus.includes("debug") || corpus.includes("bug") || corpus.includes("root cause")) return "Debugging";
+  if (corpus.includes("product") || corpus.includes("design") || corpus.includes("ux")) return "Product";
+  if (corpus.includes("review") || corpus.includes("refactor") || corpus.includes("code") || corpus.includes("test")) return "Code";
+  return "General";
+}
+
+function normalizeVersion(raw, index = 0) {
+  return {
+    id: cleanString(raw?.id, `version-${Date.now()}-${index}`).slice(0, 120),
+    label: cleanString(raw?.label, `Version ${index + 1}`).trim().slice(0, 120) || `Version ${index + 1}`,
+    createdAt: cleanDate(raw?.createdAt),
+    updatedAt: cleanDate(raw?.updatedAt),
+    title: cleanString(raw?.title, "Untitled prompt").trim().slice(0, 180) || "Untitled prompt",
+    content: cleanString(raw?.content).slice(0, 200_000),
+    collection: cleanCollection(raw?.collection),
+    tags: cleanTags(raw?.tags),
+    notes: cleanString(raw?.notes).slice(0, 20_000),
+    ...(raw?.sessionId ? { sessionId: cleanString(raw.sessionId).slice(0, 120) } : {}),
+  };
+}
+
+function normalizePrompt(raw, index = 0) {
+  const now = nowIso();
+  const tags = cleanTags(raw?.tags);
+
+  return {
+    id: cleanString(raw?.id, `prompt-${Date.now()}-${index}`).slice(0, 120),
+    title: cleanString(raw?.title, "Untitled prompt").trim().slice(0, 180) || "Untitled prompt",
+    content: cleanString(raw?.content).slice(0, 200_000),
+    collection: inferCollection(raw, tags),
+    tags,
+    notes: cleanString(raw?.notes).slice(0, 20_000),
+    favorite: Boolean(raw?.favorite),
+    deletedAt: cleanDate(raw?.deletedAt),
+    createdAt: cleanDate(raw?.createdAt, now),
+    updatedAt: cleanDate(raw?.updatedAt, now),
+    lastUsedAt: cleanDate(raw?.lastUsedAt),
+    useCount: Number.isFinite(Number(raw?.useCount)) ? Math.max(0, Number(raw.useCount)) : 0,
+    versions: Array.isArray(raw?.versions) ? raw.versions.filter((v) => v && typeof v === "object").map(normalizeVersion) : [],
+    ...(raw?.editSessionId ? { editSessionId: cleanString(raw.editSessionId).slice(0, 120) } : {}),
+  };
+}
+
+function normalizeStore(raw) {
+  const prompts = Array.isArray(raw?.prompts) ? raw.prompts : [];
+  const seen = new Set();
+  return {
+    version: 2,
+    prompts: prompts.map(normalizePrompt).map((prompt, index) => {
+      let id = prompt.id || `prompt-${Date.now()}-${index}`;
+      while (seen.has(id)) id = `${id}-${index}`;
+      seen.add(id);
+      return { ...prompt, id };
+    }),
+  };
+}
+
+const storage = new LibraryStorage(DATA_DIR, { normalize: normalizeStore, starter: starterStore });
+function readStoreRecord() {
+  try {
+    return storage.read();
+  } catch {
+    throw new HttpError(500, "The library cannot be read. It was not overwritten. Open Backups to recover it.");
+  }
+}
+
+function writeStore(store, expectedRevision) {
+  if (!expectedRevision) throw new HttpError(428, "Reload the app before saving. A library revision is required.");
+  const current = readStoreRecord();
+  if (expectedRevision !== current.revision) throw new HttpError(409, "The library changed in another window.");
+  if (Array.isArray(store?.changes)) {
+    const changes = new Map();
+    for (const prompt of store.changes) {
+      if (!prompt || typeof prompt.id !== "string" || changes.has(prompt.id)) throw new HttpError(422, "Invalid prompt changes.");
+      changes.set(prompt.id, prompt);
+    }
+    const prompts = current.store.prompts.map(prompt => changes.get(prompt.id) || prompt);
+    for (const [id, prompt] of changes) if (!prompts.some(item => item.id === id)) prompts.push(prompt);
+    store = { version: 2, prompts };
+  }
+  if (!store || !Array.isArray(store.prompts) || store.prompts.length > 5000 || store.prompts.some((p) => !p || typeof p !== "object" || Array.isArray(p) || typeof p.content !== "string" || typeof p.title !== "string" || p.content.length > 200000 || p.title.length > 180 || (typeof p.notes === "string" && p.notes.length > 20000))) {
+    throw new HttpError(422, "Invalid prompt library. Check prompt names, content, and size limits.");
+  }
+  const normalized = normalizeStore(store);
+  const priorById = new Map(current.store.prompts.map((prompt) => [prompt.id, prompt]));
+  const fields = ["title", "content", "collection", "tags", "notes"];
+  for (const prompt of normalized.prompts) {
+    const previous = priorById.get(prompt.id);
+    if (!previous) continue;
+    const changed = fields.some((key) => JSON.stringify(prompt[key]) !== JSON.stringify(previous[key]));
+    prompt.createdAt = previous.createdAt;
+    prompt.updatedAt = changed ? nowIso() : previous.updatedAt;
+    // A stale or incomplete client must never silently erase an existing restore point.
+    const known = new Set(prompt.versions.map((version) => version.id));
+    const savedVersions = new Map(previous.versions.map((version) => [version.id, version]));
+    prompt.versions = prompt.versions.map((version) => savedVersions.get(version.id) || version);
+    prompt.versions.push(...previous.versions.filter((version) => !known.has(version.id)));
+    if (changed && !prompt.versions.some((version) => version.updatedAt === previous.updatedAt && fields.every((key) => JSON.stringify(version[key]) === JSON.stringify(previous[key])))) {
+      prompt.versions.unshift({ id: `version-${randomUUID()}`, label: "Before editing", createdAt: nowIso(), updatedAt: previous.updatedAt, ...(prompt.editSessionId ? { sessionId: prompt.editSessionId } : {}), ...Object.fromEntries(fields.map((key) => [key, previous[key]])) });
+    }
+  }
+  storage.dailyBackup();
+  try { return storage.write(normalized, expectedRevision); }
+  catch (error) { if (error.status === 409) throw new HttpError(409, error.message); throw error; }
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    ...SECURITY_HEADERS,
+    ...(payload.revision ? { ETag: payload.revision } : {}),
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+    "Cache-Control": "no-store",
+  });
+  res.end(body);
+}
+
+function sendText(res, status, text) {
+  res.writeHead(status, { ...SECURITY_HEADERS, "Content-Type": "text/plain; charset=utf-8" });
+  res.end(text);
+}
+
+function readRequestBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new HttpError(413, "Request body is too large. The limit is 8 MB."));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+function safeStaticPath(urlPath) {
+  const requested = decodeURIComponent(urlPath);
+  const normalized = requested === "/" ? "/index.html" : requested === "/favicon.ico" ? "/icon.svg" : requested;
+  return PUBLIC_FILES.has(normalized) ? path.join(__dirname, normalized) : null;
+}
+
+function toolAvailable(command) {
+  return (process.env.PATH || "").split(path.delimiter).some((directory) => {
+    try { accessSync(path.join(directory, command), constants.X_OK); return statSync(path.join(directory, command)).isFile(); } catch { return false; }
+  });
+}
+
+function commandForTool(tool) {
+  if (tool === "codex-exec") return { command: "codex", args: ["exec", "--skip-git-repo-check", "-"] };
+  if (tool === "claude-print") return { command: "claude", args: ["--print"] };
+  return null;
+}
+
+function runTool({ tool, prompt, cwd }, res) {
+  const spec = commandForTool(tool);
+  if (!spec) throw new HttpError(422, "Unsupported tool.");
+  if (!toolAvailable(spec.command)) throw new HttpError(422, `${spec.command} CLI is not installed or not on PATH.`);
+  if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 200000) throw new HttpError(422, "Prompt is empty or exceeds 200,000 characters.");
+  if (running) throw new HttpError(409, "Another prompt is still running. Wait for it to finish.");
+
+  const runCwd = typeof cwd === "string" && cwd.trim() ? cwd.trim() : DEFAULT_CWD;
+  if (!existsSync(runCwd) || !statSync(runCwd).isDirectory()) {
+    throw new HttpError(422, "Working directory does not exist.");
+  }
+
+  return new Promise((resolve) => {
+    running = true;
+    const startedAt = Date.now();
+    const child = spawn(spec.command, spec.args, {
+      cwd: runCwd,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: process.env,
+    });
+
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    let truncated = false;
+    let outputBytes = 0;
+    let forceKill;
+    let settled = false;
+    const stop = () => {
+      child.kill("SIGTERM");
+      forceKill ??= setTimeout(() => child.kill("SIGKILL"), 2000);
+      forceKill.unref();
+    };
+    const disconnected = () => { if (!res.writableEnded) stop(); };
+    res.on("close", disconnected);
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      running = false;
+      clearTimeout(timer);
+      clearTimeout(forceKill);
+      res.removeListener("close", disconnected);
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
+    }, RUN_TIMEOUT_MS);
+
+    child.stdout.on("data", (chunk) => {
+      const remaining = Math.max(0, MAX_OUTPUT_BYTES - outputBytes);
+      stdout += chunk.subarray(0, remaining).toString("utf8");
+      outputBytes += chunk.length;
+      if (outputBytes > MAX_OUTPUT_BYTES) { truncated = true; stop(); }
+    });
+    child.stderr.on("data", (chunk) => {
+      const remaining = Math.max(0, MAX_OUTPUT_BYTES - outputBytes);
+      stderr += chunk.subarray(0, remaining).toString("utf8");
+      outputBytes += chunk.length;
+      if (outputBytes > MAX_OUTPUT_BYTES) { truncated = true; stop(); }
+    });
+    child.on("error", (error) => {
+      cleanup();
+      resolve({
+        exitCode: 127,
+        stdout,
+        stderr: `${stderr}${error.message}`,
+        durationMs: Date.now() - startedAt,
+        timedOut,
+        truncated,
+      });
+    });
+    child.on("close", (exitCode) => {
+      cleanup();
+      resolve({
+        exitCode,
+        stdout,
+        stderr,
+        durationMs: Date.now() - startedAt,
+        timedOut,
+        truncated,
+      });
+    });
+
+    child.stdin.on("error", () => {});
+    child.stdin.end(prompt);
+  });
+}
+
+async function handleApi(req, res, url) {
+  try {
+    if (!["GET", "PUT", "POST"].includes(req.method)) throw new HttpError(405, "Method not allowed.");
+    if (req.method !== "GET") {
+      if (req.headers["x-prompt-keeper-token"] !== SESSION_TOKEN) throw new HttpError(403, "Your app session changed. Reload before making changes.");
+      if (req.headers["content-type"]?.split(";")[0].trim() !== "application/json") throw new HttpError(415, "Use application/json.");
+    }
+    if (req.method === "GET" && url.pathname === "/api/health") {
+      let libraryAvailable = true;
+      try { readStoreRecord(); } catch { libraryAvailable = false; }
+      sendJson(res, 200, { status: "ok", mode: "private-desktop", libraryAvailable });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/state") {
+      sendJson(res, 200, {
+        ...readStoreRecord(),
+        meta: {
+          defaultCwd: DEFAULT_CWD,
+          sessionToken: SESSION_TOKEN,
+          storage: "sqlite",
+          backupWarning: storage.backupWarning,
+          tools: {
+            codexExec: toolAvailable("codex"),
+            claudePrint: toolAvailable("claude"),
+          },
+        },
+      });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/backups") {
+      let revision = "unavailable";
+      try { revision = readStoreRecord().revision; } catch {}
+      sendJson(res, 200, { backups: storage.listBackups(), libraryRevision: revision, warning: storage.backupWarning, sessionToken: SESSION_TOKEN });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/backups") {
+      const current = readStoreRecord();
+      if (req.headers["if-match"] !== current.revision) throw new HttpError(409, "The library changed. Refresh the backup list.");
+      sendJson(res, 201, { backup: storage.createBackup("manual", current.store) });
+      return;
+    }
+    const backupRoute = url.pathname.match(/^\/api\/backups\/([^/]+)(\/restore)?$/);
+    if (backupRoute) {
+      let backup;
+      try { backup = storage.readBackup(decodeURIComponent(backupRoute[1])); }
+      catch { throw new HttpError(422, "This backup could not be verified. Nothing was changed."); }
+      let current = null;
+      try { current = readStoreRecord(); } catch {}
+      const libraryRevision = current?.revision || "unavailable";
+      if (req.method === "GET" && !backupRoute[2]) {
+        const byId = new Map((current?.store.prompts || []).map(prompt => [prompt.id, prompt]));
+        const backedUp = new Set(backup.store.prompts.map(prompt => prompt.id));
+        const prompts = backup.store.prompts.map(prompt => ({ id: prompt.id, title: prompt.title, status: !byId.has(prompt.id) ? "add" : ["title", "content", "collection", "tags", "notes", "favorite", "deletedAt"].some(key => JSON.stringify(prompt[key]) !== JSON.stringify(byId.get(prompt.id)[key])) ? "change" : "unchanged" }));
+        for (const prompt of current?.store.prompts || []) if (!backedUp.has(prompt.id) && !prompt.deletedAt) prompts.push({ id: prompt.id, title: prompt.title, status: "trash" });
+        sendJson(res, 200, { backup: { id: backup.id, createdAt: backup.createdAt, reason: backup.reason, promptCount: backup.promptCount, revisionCount: backup.revisionCount }, prompts, libraryRevision, recovering: !current });
+        return;
+      }
+      if (req.method === "POST" && backupRoute[2]) {
+        if (req.headers["if-match"] !== libraryRevision) throw new HttpError(409, "The library changed. Review the backup again before restoring.");
+        let record;
+        if (current) {
+          storage.createBackup("before-restore", current.store);
+          const ids = new Set(backup.store.prompts.map(prompt => prompt.id));
+          const preserved = current.store.prompts.filter(prompt => !ids.has(prompt.id)).map(prompt => ({ ...prompt, deletedAt: prompt.deletedAt || nowIso() }));
+          record = writeStore({ version: 2, prompts: [...backup.store.prompts, ...preserved] }, current.revision);
+        } else record = storage.recover(normalizeStore(backup.store));
+        sendJson(res, 200, record);
+        return;
+      }
+    }
+
+    if (req.method === "PUT" && url.pathname === "/api/state") {
+      const body = await readRequestBody(req);
+      const record = writeStore(JSON.parse(body || "{}"), req.headers["if-match"]);
+      sendJson(res, 200, record);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/run") {
+      const body = await readRequestBody(req);
+      const payload = JSON.parse(body || "{}");
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new HttpError(422, "Invalid run request.");
+      const result = await runTool(payload, res);
+      sendJson(res, 200, result);
+      return;
+    }
+
+    sendJson(res, 404, { error: "Not found." });
+  } catch (error) {
+    const status = error instanceof HttpError ? error.status : error instanceof SyntaxError ? 400 : 500;
+    sendJson(res, status, { error: status === 500 && !(error instanceof HttpError) ? "Couldn't complete the request. Keep this window open and retry." : error.message });
+  }
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    const host = new URL(`http://${req.headers.host || "invalid"}`);
+    const localPort = String(req.socket.localPort);
+    if (!["127.0.0.1", "localhost", "[::1]"].includes(host.hostname) || (host.port || "80") !== localPort) throw new HttpError(403, "Local requests only.");
+    if (req.headers.origin && req.headers.origin !== host.origin) throw new HttpError(403, "Cross-origin requests are not allowed.");
+    if (req.headers["sec-fetch-site"] === "cross-site") throw new HttpError(403, "Cross-site requests are not allowed.");
+    const url = new URL(req.url || "/", host.origin);
+    if (url.pathname.startsWith("/api/")) { await handleApi(req, res, url); return; }
+    if (!["GET", "HEAD"].includes(req.method)) throw new HttpError(405, "Method not allowed.");
+    const fullPath = safeStaticPath(url.pathname);
+    if (!fullPath || !existsSync(fullPath) || !statSync(fullPath).isFile()) { sendText(res, 404, "Not found"); return; }
+    const body = readFileSync(fullPath);
+    res.writeHead(200, { ...SECURITY_HEADERS, "Content-Type": MIME[path.extname(fullPath).toLowerCase()] || "application/octet-stream", "Content-Length": body.length });
+    res.end(req.method === "HEAD" ? undefined : body);
+  } catch (error) {
+    sendText(res, error instanceof HttpError ? error.status : 400, error instanceof HttpError ? error.message : "Invalid request");
+  }
+});
+
+server.requestTimeout = 30_000;
+server.headersTimeout = 15_000;
+try { readStoreRecord(); storage.dailyBackup(); } catch { /* Recovery remains available when the library cannot be opened. */ }
+setInterval(() => storage.dailyBackup(), 60 * 60 * 1000).unref();
+server.listen(PORT, HOST, () => {
+  console.log(`Prompt Keeper running at http://${HOST}:${server.address().port}`);
+});

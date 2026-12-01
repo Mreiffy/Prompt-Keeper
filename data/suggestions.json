@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "suggestions": [
+    {
+      "id": "deep-root-cause",
+      "title": "Deep root cause investigator",
+      "collection": "Debugging",
+      "tags": ["debugging", "code", "root-cause"],
+      "why": "For bugs where a quick patch is likely to hide the actual failure path.",
+      "content": "Investigate {{symptom}} in this repository. Do not patch yet. First return: 1. the exact failing path, 2. the state or input that triggers it, 3. the smallest reproduction, 4. the likely root cause ranked by confidence, 5. the regression test that would fail before the fix."
+    },
+    {
+      "id": "surgical-implementation",
+      "title": "Surgical implementation plan",
+      "collection": "Planning",
+      "tags": ["planning", "code", "implementation"],
+      "why": "Good before touching code when the request is clear but the codebase shape is not.",
+      "content": "Implement {{feature}} in the smallest safe way. First inspect the existing patterns. Then produce a short plan with exact files, data flow, edge cases, and verification commands. After the plan, make the changes and verify them."
+    },
+    {
+      "id": "hostile-code-review",
+      "title": "Hostile code review",
+      "collection": "Review",
+      "tags": ["review", "code", "quality"],
+      "why": "Finds real failure modes instead of giving a polite summary.",
+      "content": "Review the current diff like a skeptical staff engineer. Lead with bugs and regressions only. For each finding, give severity, file/line, user impact, and the concrete fix. If there are no issues, say that and name the riskiest untested behavior."
+    },
+    {
+      "id": "product-slap",
+      "title": "Product slap",
+      "collection": "Product",
+      "tags": ["product", "critique", "ux"],
+      "why": "Useful when a feature technically works but feels weak or unfocused.",
+      "content": "Critique {{feature_or_screen}} as if you were the most impatient expert user. Rank the top seven failures by damage. For each one, explain what the user sees, why it hurts, and the exact product change that would make it sharper."
+    },
+    {
+      "id": "design-polish-pass",
+      "title": "Design polish pass",
+      "collection": "Design",
+      "tags": ["design", "ui", "polish"],
+      "why": "For converting a functional screen into something intentional.",
+      "content": "Audit this UI for visual quality. Be blunt. Look for weak hierarchy, spacing drift, typography mistakes, color misuse, low-density dead zones, ambiguous controls, mobile breakage, and generic AI design patterns. Return a prioritized fix list, then implement the fixes."
+    },
+    {
+      "id": "prompt-hardening",
+      "title": "Prompt hardening",
+      "collection": "Prompting",
+      "tags": ["prompting", "quality", "agents"],
+      "why": "Turns a loose prompt into one that resists lazy answers.",
+      "content": "Rewrite this prompt so it produces better work from a coding agent: {{prompt}}. Preserve the intent, remove ambiguity, add output requirements, define verification, and include failure conditions. Return the improved prompt plus a short rationale for each major change."
+    },
+    {
+      "id": "claude-codex-handoff",
+      "title": "Claude/Codex handoff",
+      "collection": "Agents",
+      "tags": ["agents", "handoff", "codex", "claude"],
+      "why": "Creates clean task packets when moving work between agent tools.",
+      "content": "Create a handoff for {{task}}. Include: current objective, files touched, decisions made, commands run with outcomes, known risks, next exact steps, and what not to redo. Keep it concise enough for another agent to resume without rereading the whole thread."
+    },
+    {
+      "id": "test-gap-finder",
+      "title": "Test gap finder",
+      "collection": "Testing",
+      "tags": ["testing", "qa", "code"],
+      "why": "Finds missing coverage tied to actual behavior, not line-count vanity.",
+      "content": "Analyze the tests for {{area}}. Identify the highest-risk behavior not covered today. For each gap, give the scenario, why it matters, the test type to add, and the exact assertion. Then add the smallest useful tests and run them."
+    },
+    {
+      "id": "ux-flow-trace",
+      "title": "UX flow trace",
+      "collection": "UX",
+      "tags": ["ux", "product", "qa"],
+      "why": "For checking the path a user actually takes, not just isolated screens.",
+      "content": "Trace the user flow for {{job_to_be_done}} from first intent to completed outcome. Identify every decision point, dead end, confusing label, missing state, and unnecessary wait. Return the shortest improved flow and the UI changes needed to support it."
+    },
+    {
+      "id": "architecture-pressure-test",
+      "title": "Architecture pressure test",
+      "collection": "Architecture",
+      "tags": ["architecture", "code", "risk"],
+      "why": "Good before locking in a design that will be expensive to unwind.",
+      "content": "Pressure-test the architecture for {{proposal}}. Attack it from scale, state consistency, failure recovery, security, migration cost, developer experience, and future feature pressure. Give a keep/change/drop recommendation with confidence."
+    },
+    {
+      "id": "release-readiness",
+      "title": "Release readiness check",
+      "collection": "Shipping",
+      "tags": ["shipping", "qa", "release"],
+      "why": "A last-mile checklist that catches product and engineering misses.",
+      "content": "Assess whether {{change}} is ready to ship. Check functionality, edge cases, error states, accessibility, mobile, performance, data safety, observability, docs, and rollback. Return blockers, non-blocking concerns, and the exact verification evidence."
+    },
+    {
+      "id": "docs-from-code",
+      "title": "Docs from code",
+      "collection": "Docs",
+      "tags": ["docs", "code", "explanation"],
+      "why": "Produces docs grounded in actual behavior instead of aspirational notes.",
+      "content": "Read the implementation for {{feature_or_module}} and write user-facing documentation that matches the code. Include what it does, how to use it, constraints, examples, common failures, and troubleshooting. Flag anything the code does that the docs should not promise."
+    },
+    {
+      "id": "data-model-sanity",
+      "title": "Data model sanity check",
+      "collection": "Data",
+      "tags": ["data", "architecture", "schema"],
+      "why": "Useful before a schema or JSON shape becomes sticky.",
+      "content": "Review this data model for {{domain}}. Find ambiguity, missing invariants, future migration pain, naming lies, invalid states, and query inefficiencies. Propose a revised model with examples of valid and invalid records."
+    },
+    {
+      "id": "research-synthesis",
+      "title": "Research synthesis",
+      "collection": "Research",
+      "tags": ["research", "strategy", "product"],
+      "why": "Turns scattered sources into decisions instead of a bland summary.",
+      "content": "Research {{topic}} and synthesize the result for a builder making a decision. Separate facts from inference. Compare the strongest alternatives, name tradeoffs, cite sources, and end with a recommendation plus confidence."
+    },
+    {
+      "id": "naming-punch-up",
+      "title": "Naming punch-up",
+      "collection": "Writing",
+      "tags": ["writing", "product", "naming"],
+      "why": "Fixes names and labels that make good software feel mushy.",
+      "content": "Improve the naming for {{thing}}. Generate options in three directions: precise, memorable, and blunt. For each option, explain what it signals, where it may mislead, and whether it works as a UI label, feature name, or product concept."
+    },
+    {
+      "id": "agent-work-order",
+      "title": "Agent work order",
+      "collection": "Agents",
+      "tags": ["agents", "planning", "execution"],
+      "why": "Converts a rough ask into a task an autonomous coding agent can execute.",
+      "content": "Turn this request into an executable work order for a coding agent: {{request}}. Include objective, non-goals, files likely involved, acceptance criteria, verification commands, visual QA requirements if relevant, and the final report format."
+    },
+    {
+      "id": "security-threat-pass",
+      "title": "Security threat pass",
+      "collection": "Security",
+      "tags": ["security", "review", "risk"],
+      "why": "For spotting security-relevant failures before they become production incidents.",
+      "content": "Threat-model {{feature_or_change}}. Consider auth, authorization, secrets, injection, file access, network calls, persistence, logs, dependency risk, and abuse paths. Return concrete findings only, ranked by exploitability and blast radius."
+    },
+    {
+      "id": "performance-bottleneck-hunt",
+      "title": "Performance bottleneck hunt",
+      "collection": "Performance",
+      "tags": ["performance", "code", "debugging"],
+      "why": "For slow paths where guessing is likely to waste time.",
+      "content": "Find likely performance bottlenecks in {{area}}. Do not optimize blindly. Identify hot paths, expensive loops, network or disk waits, render churn, cache misses, and measurement gaps. Propose instrumentation first, then the smallest changes likely to move the metric."
+    }
+  ]
+}

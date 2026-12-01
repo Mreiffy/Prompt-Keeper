@@ -1,0 +1,51 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const appDirectory = fileURLToPath(new URL("../", import.meta.url));
+export const fixtures = [
+  { id: "one", title: "Company brief", content: "Research {{company}} for [AUDIENCE]. Preserve [company] and [DOC](https://example.com).", collection: "Research", tags: ["research"], notes: "First note", favorite: true, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", lastUsedAt: "", useCount: 0, versions: [], deletedAt: "" },
+  { id: "two", title: "A clear explanation", content: "Explain this clearly. Do not invent facts.", collection: "Writing", tags: ["writing"], notes: "", favorite: false, createdAt: "2026-01-02T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z", lastUsedAt: "", useCount: 0, versions: [], deletedAt: "" },
+];
+
+export async function startTestServer({ tools = true } = {}) {
+  const directory = await mkdtemp(path.join(tmpdir(), "prompt-keeper-test-"));
+  const data = path.join(directory, "data"), bin = path.join(directory, "bin");
+  await mkdir(data); await mkdir(bin);
+  await writeFile(path.join(data, "prompts.json"), JSON.stringify({ version: 2, prompts: fixtures }));
+  if (tools) {
+    for (const name of ["codex", "claude"]) {
+      await writeFile(path.join(bin, name), `#!${process.execPath}\nlet input = ""; process.stdin.on("data", c => input += c); process.stdin.on("end", () => { if (input === "overflow") process.stdout.write("x".repeat(2000000)); else setTimeout(() => { process.stdout.write(JSON.stringify({tool:${JSON.stringify(name)},args:process.argv.slice(2),prompt:input})); }, input === "slow" ? 500 : 0); });\n`, { mode: 0o700 });
+    }
+  }
+  const child = spawn(process.execPath, [path.join(appDirectory, "server.mjs")], {
+    env: { ...process.env, PORT: "0", PROMPT_KEEPER_HOST: "127.0.0.1", PROMPT_KEEPER_DATA_DIR: data, PROMPT_KEEPER_WORKDIR: directory, PATH: bin },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  const base = await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => { child.kill(); reject(new Error("Test server did not start.")); }, 5000);
+    child.stdout.on("data", (chunk) => {
+      output += chunk;
+      const match = output.match(/http:\/\/127\.0\.0\.1:\d+/);
+      if (match) { clearTimeout(timeout); resolve(match[0]); }
+    });
+    child.stderr.on("data", chunk => { output += chunk; });
+    child.on("exit", (code) => { clearTimeout(timeout); if (code) reject(new Error(`Server stopped: ${output}`)); });
+  });
+  return {
+    base, directory, data,
+    async state() { return (await fetch(`${base}/api/state`)).json(); },
+    async stop() {
+      child.kill("SIGTERM");
+      if (child.exitCode === null) await new Promise(resolve => child.once("exit", resolve));
+      await rm(directory, { recursive: true, force: true });
+    },
+  };
+}
+
+export function mutationHeaders(state, extra = {}) {
+  return { "Content-Type": "application/json", "X-Prompt-Keeper-Token": state.meta.sessionToken, "If-Match": state.revision, ...extra };
+}

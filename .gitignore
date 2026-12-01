@@ -1,0 +1,11 @@
+.DS_Store
+node_modules/
+/build/
+*.app/
+data/*
+!data/suggestions.json
+.env
+.env.*
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

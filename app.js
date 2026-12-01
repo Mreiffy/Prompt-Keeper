@@ -1,0 +1,2433 @@
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+
+const els = {
+  useModeBtn: $("#useModeBtn"), editorToolbar: $("#editorToolbar"), useTags: $("#useTags"),
+  variableSection: $("#variableSection"), previewStats: $("#previewStats"), libraryTotal: $("#libraryTotal"), listContext: $("#listContext"),
+  backToLibraryBtn: $("#backToLibraryBtn"), emptyNewBtn: $("#emptyNewBtn"), collectionOptions: $("#collectionOptions"),
+  settingsBtn: $("#settingsBtn"), settingsDialog: $("#settingsDialog"), settingsCloseBtn: $("#settingsCloseBtn"), settingsLibraryCount: $("#settingsLibraryCount"), settingsTools: $("#settingsTools"), toolStatus: $("#toolStatus"), promptMenu: $("#promptMenu"),
+  reviewDialog: $("#reviewDialog"), reviewHeading: $("#reviewHeading"), reviewPreview: $("#reviewPreview"), reviewApplyBtn: $("#reviewApplyBtn"), reviewCancelBtn: $("#reviewCancelBtn"),
+  confirmDialog: $("#confirmDialog"), confirmHeading: $("#confirmHeading"), confirmMessage: $("#confirmMessage"), confirmCancelBtn: $("#confirmCancelBtn"), confirmAcceptBtn: $("#confirmAcceptBtn"),
+  recoveryBanner: $("#recoveryBanner"), recoveryMessage: $("#recoveryMessage"), recoverDraftBtn: $("#recoverDraftBtn"), downloadDraftBtn: $("#downloadDraftBtn"), reloadStoreBtn: $("#reloadStoreBtn"),
+  toastMessage: $("#toastMessage"), toastAction: $("#toastAction"),
+  addedAt: $("#addedAt"), editedAt: $("#editedAt"), historyPanel: $("#historyPanel"),
+  compareDialog: $("#compareDialog"), comparePromptName: $("#comparePromptName"), compareCloseBtn: $("#compareCloseBtn"), compareCancelBtn: $("#compareCancelBtn"), compareRestoreBtn: $("#compareRestoreBtn"),
+  compareVersionSelect: $("#compareVersionSelect"), compareUnchanged: $("#compareUnchanged"), compareCurrentDate: $("#compareCurrentDate"), compareSavedDate: $("#compareSavedDate"), compareSummary: $("#compareSummary"), compareFields: $("#compareFields"), compareNotice: $("#compareNotice"),
+  useTitle: $("#useTitle"), useMeta: $("#useMeta"), useView: $("#useView"), editView: $("#editView"),
+  editToggleBtn: $("#editToggleBtn"), missingInputs: $("#missingInputs"), toolsPanel: $("#toolsPanel"),
+  trashNotice: $("#trashNotice"), restorePromptBtn: $("#restorePromptBtn"),
+  captureDialog: $("#captureDialog"), captureForm: $("#captureForm"), captureTitle: $("#captureTitle"), captureContent: $("#captureContent"), captureCancelBtn: $("#captureCancelBtn"),
+  saveState: $("#saveState"),
+  retrySaveBtn: $("#retrySaveBtn"),
+  resetFiltersBtn: $("#resetFiltersBtn"),
+  activeFilters: $("#activeFilters"),
+  focusBtn: $("#focusBtn"),
+  searchInput: $("#searchInput"),
+  foundryToggleBtn: $("#foundryToggleBtn"),
+  newPromptBtn: $("#newPromptBtn"),
+  exportBtn: $("#exportBtn"),
+  importBtn: $("#importBtn"),
+  importFile: $("#importFile"),
+  clearTagsBtn: $("#clearTagsBtn"),
+  clearCollectionBtn: $("#clearCollectionBtn"),
+  packFilterGroup: $("#packFilterGroup"),
+  packFilterSummary: $("#packFilterSummary"),
+  tagFilterGroup: $("#tagFilterGroup"),
+  tagFilterSummary: $("#tagFilterSummary"),
+  viewFilters: $("#viewFilters"),
+  collectionFilters: $("#collectionFilters"),
+  tagFilters: $("#tagFilters"),
+  listTitle: $("#listTitle"),
+  resultCount: $("#resultCount"),
+  sortSelect: $("#sortSelect"),
+  promptList: $("#promptList"),
+  emptyState: $("#emptyState"),
+  suggestionContent: $("#suggestionContent"),
+  suggestionCollection: $("#suggestionCollection"),
+  suggestionTitle: $("#suggestionTitle"),
+  suggestionWhy: $("#suggestionWhy"),
+  suggestionTags: $("#suggestionTags"),
+  suggestionPrompt: $("#suggestionPrompt"),
+  copySuggestionBtn: $("#copySuggestionBtn"),
+  addSuggestionBtn: $("#addSuggestionBtn"),
+  detailContent: $("#detailContent"),
+  titleInput: $("#titleInput"),
+  collectionInput: $("#collectionInput"),
+  tagInput: $("#tagInput"),
+  addTagBtn: $("#addTagBtn"),
+  tagEditorList: $("#tagEditorList"),
+  tagSuggestions: $("#tagSuggestions"),
+  promptBrief: $("#promptBrief"),
+  favoriteBtn: $("#favoriteBtn"),
+  duplicateBtn: $("#duplicateBtn"),
+  deleteBtn: $("#deleteBtn"),
+  contentInput: $("#contentInput"),
+  builderPanel: $("#builderPanel"),
+  builderGoal: $("#builderGoal"),
+  builderContext: $("#builderContext"),
+  builderConstraints: $("#builderConstraints"),
+  builderOutput: $("#builderOutput"),
+  builderTone: $("#builderTone"),
+  builderVars: $("#builderVars"),
+  builderDraftBtn: $("#builderDraftBtn"),
+  builderClearBtn: $("#builderClearBtn"),
+  improvePromptBtn: $("#improvePromptBtn"),
+  optimizerBrief: $("#optimizerBrief"),
+  detailsPanel: $("#detailsPanel"),
+  detailsSummary: $("#detailsSummary"),
+  variableFields: $("#variableFields"),
+  clearVarsBtn: $("#clearVarsBtn"),
+  notesInput: $("#notesInput"),
+  saveVersionBtn: $("#saveVersionBtn"),
+  versionCount: $("#versionCount"),
+  versionList: $("#versionList"),
+  copyPromptBtn: $("#copyPromptBtn"),
+  copyCodexBtn: $("#copyCodexBtn"),
+  copyClaudeBtn: $("#copyClaudeBtn"),
+  renderedPrompt: $("#renderedPrompt"),
+  codexModeBtn: $("#codexModeBtn"),
+  claudeModeBtn: $("#claudeModeBtn"),
+  cwdInput: $("#cwdInput"),
+  runBtn: $("#runBtn"),
+  commandPreview: $("#commandPreview"),
+  runOutput: $("#runOutput"),
+  toast: $("#toast"),
+};
+
+const state = {
+  prompts: [],
+  suggestions: [],
+  selectedId: "",
+  selectedSuggestionId: "",
+  search: "",
+  selectedTags: new Set(),
+  selectedCollection: "",
+  mode: "library",
+  view: "all",
+  sort: "smart",
+  editing: false,
+  historyAt: new Map(),
+  variables: Object.create(null),
+  runTool: "codex-exec",
+  cwd: "",
+  saveTimer: 0,
+  saveRevision: 0,
+  savedRevision: 0,
+  saveInFlight: false,
+  loaded: false,
+  focusMode: false,
+  meta: {},
+  serverRevision: "",
+  basePrompts: [],
+  recoveryDraft: null,
+  saveBlocked: false,
+  running: false,
+  pendingReview: null,
+  listLimit: 60,
+  runResults: new Map(),
+  rebaseAttempts: 0,
+  draftAvailable: false,
+  historyLimit: 10,
+  historyPromptId: "",
+  comparison: null,
+  editSessions: new Map(),
+  launcherId: "",
+  launcherIndex: 0,
+  launcherValues: Object.create(null),
+  launcherBusy: false,
+  backupReview: null,
+  backupRevision: "",
+  backupBusy: false,
+};
+
+const DRAFT_KEY = `promptKeeper.draft.${crypto.randomUUID()}`;
+const LAUNCHER_MODE = new URLSearchParams(location.search).get("launcher") === "1";
+if (LAUNCHER_MODE) document.body.classList.add("launcher-mode");
+
+function icon(name, className = "") {
+  return `<i data-lucide="${name}"${className ? ` class="${className}"` : ""}></i>`;
+}
+
+function hydrateIcons() {
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function showToast(message, action = null) {
+  els.toastMessage.textContent = message;
+  els.toastAction.hidden = !action;
+  els.toastAction.onclick = action ? () => { action(); els.toast.hidden = true; } : null;
+  els.toast.hidden = false;
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => {
+    els.toast.hidden = true;
+  }, action ? 8000 : 3500);
+}
+
+function setSaveState(text) {
+  els.saveState.textContent = text;
+  els.saveState.dataset.state = /not saved|conflict|failed|offline/i.test(text) ? "error" : /saving|loading/i.test(text) ? "pending" : "saved";
+}
+
+function confirmAction(title, message, label = "Continue") {
+  return new Promise((resolve) => {
+    els.confirmHeading.textContent = title;
+    els.confirmMessage.textContent = message;
+    els.confirmAcceptBtn.textContent = label;
+    els.confirmDialog.returnValue = "";
+    els.confirmDialog.addEventListener("close", () => resolve(els.confirmDialog.returnValue === "accept"), { once: true });
+    els.confirmDialog.showModal();
+    els.confirmCancelBtn.focus();
+  });
+}
+
+function showMobileDetail() {
+  document.body.classList.add("mobile-detail");
+  $(".detail-panel").scrollTop = 0;
+}
+
+function showRecovery(message, draft = null) {
+  els.recoveryBanner.hidden = false;
+  els.recoveryMessage.textContent = message;
+  els.recoverDraftBtn.hidden = !draft;
+  state.recoveryDraft = draft;
+}
+
+function persistDraft() {
+  try {
+    const compact = prompt => {
+      const saved = new Set(state.basePrompts.find(item => item.id === prompt.id)?.versions?.map(version => version.id));
+      return { ...prompt, versions: (prompt.versions || []).map(version => saved.has(version.id) ? { id: version.id } : version) };
+    };
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ prompts: state.prompts.map(compact), basePrompts: state.basePrompts.map(compact), revision: state.serverRevision, selectedId: state.selectedId, savedAt: Date.now() }));
+    state.draftAvailable = true;
+  } catch {
+    state.draftAvailable = false;
+    showRecovery("Device recovery storage is full. Keep this window open until your changes are saved.");
+  }
+}
+
+// Three-way merging keeps independent tab edits; conflicting prompt edits need a decision.
+function mergePrompts(base, local, remote) {
+  const byId = (items) => new Map(items.map((item) => [item.id, item]));
+  const before = byId(base), ours = byId(local), theirs = byId(remote);
+  const prompts = [], conflicts = [];
+  for (const id of new Set([...ours.keys(), ...theirs.keys()])) {
+    const b = before.get(id), l = ours.get(id), r = theirs.get(id);
+    const same = (a, c) => JSON.stringify(a) === JSON.stringify(c);
+    if (same(l, b)) { if (r) prompts.push(r); }
+    else if (same(r, b) || same(l, r)) { if (l) prompts.push(l); }
+    else { if (r) prompts.push(r); if (l) conflicts.push(l); }
+  }
+  return { prompts, conflicts };
+}
+
+function hydrateDraft(prompts, canonical) {
+  return prompts.map(prompt => {
+    const versions = new Map((canonical.find(item => item.id === prompt.id)?.versions || []).map(version => [version.id, version]));
+    return { ...prompt, versions: (prompt.versions || []).map(version => versions.get(version.id) || version) };
+  });
+}
+
+function requestHeaders(extra = {}) {
+  return { "Content-Type": "application/json", "X-Prompt-Keeper-Token": state.meta.sessionToken || "", ...extra };
+}
+
+function uid() {
+  return `prompt-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function fullTimestamp(value) {
+  const date = new Date(value);
+  if (!value || Number.isNaN(date.getTime())) return "Not recorded";
+  return date.toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
+}
+
+function collectionColor(name) {
+  return [...cleanCollection(name).toLowerCase()].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 0) % 4;
+}
+
+function renderAuditDates(prompt) {
+  for (const [element, value] of [[els.addedAt, prompt.createdAt], [els.editedAt, prompt.updatedAt]]) {
+    element.textContent = fullTimestamp(value);
+    element.dateTime = value || "";
+    element.title = value || "Not recorded";
+  }
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function cleanString(value, fallback = "") {
+  return typeof value === "string" ? value : fallback;
+}
+
+function cleanTag(value) {
+  return String(value).trim().replace(/^#+/, "").replace(/\s+/g, " ").toLowerCase().slice(0, 40);
+}
+
+function cleanTags(value) {
+  const raw = Array.isArray(value) ? value.flatMap((tag) => String(tag).split(",")) : String(value).split(",");
+  return raw
+    .map(cleanTag)
+    .filter(Boolean)
+    .filter((tag, index, tags) => tags.indexOf(tag) === index).slice(0, 50);
+}
+
+function cleanCollection(value) {
+  const collection = cleanString(value).trim().slice(0, 80);
+  return collection || "General";
+}
+
+function cleanVariableNames(value) {
+  return String(value)
+    .split(/[, ]+/)
+    .map((name) => name.trim().replace(/[^a-zA-Z0-9_.-]/g, ""))
+    .filter(Boolean)
+    .filter((name, index, names) => names.indexOf(name) === index);
+}
+
+function selectedPrompt() {
+  return state.prompts.find((prompt) => prompt.id === state.selectedId) || null;
+}
+
+function selectedSuggestion() {
+  return state.suggestions.find((suggestion) => suggestion.id === state.selectedSuggestionId) || null;
+}
+
+function sortedPrompts(prompts) {
+  const sorted = [...prompts];
+  sorted.sort((a, b) => {
+    if (state.view === "trash") return String(b.deletedAt).localeCompare(String(a.deletedAt));
+    if (state.view === "recent") return String(b.lastUsedAt || "").localeCompare(String(a.lastUsedAt || ""));
+    if (state.sort === "smart") return Number(b.favorite) - Number(a.favorite) || String(b.lastUsedAt || "").localeCompare(String(a.lastUsedAt || "")) || String(b.updatedAt).localeCompare(String(a.updatedAt));
+    if (state.sort === "title") return a.title.localeCompare(b.title);
+    if (state.sort === "used") return (b.useCount || 0) - (a.useCount || 0);
+    if (state.sort === "created") return String(b.createdAt).localeCompare(String(a.createdAt));
+    return String(b.updatedAt).localeCompare(String(a.updatedAt));
+  });
+  return sorted;
+}
+
+function filterPrompts() {
+  const terms = state.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return sortedPrompts(
+    state.prompts.filter((prompt) => {
+      if (Boolean(prompt.deletedAt) !== (state.view === "trash")) return false;
+      if (state.view === "favorites" && !prompt.favorite) return false;
+      if (state.view === "recent" && !prompt.lastUsedAt) return false;
+      if (state.selectedCollection && cleanCollection(prompt.collection) !== state.selectedCollection) return false;
+      if (state.selectedTags.size) {
+        for (const tag of state.selectedTags) {
+          if (!prompt.tags.includes(tag)) return false;
+        }
+      }
+      const corpus = [prompt.title, prompt.collection, prompt.content, prompt.notes, prompt.tags.join(" ")].join("\n").toLowerCase();
+      return terms.every((term) => corpus.includes(term));
+    }),
+  );
+}
+
+function tagCounts() {
+  const counts = new Map();
+  const items = state.mode === "foundry" ? state.suggestions : state.prompts.filter((p) => Boolean(p.deletedAt) === (state.view === "trash"));
+  for (const item of items) {
+    for (const tag of item.tags || []) counts.set(tag, (counts.get(tag) || 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+}
+
+function collectionCounts() {
+  const counts = new Map();
+  const items = state.mode === "foundry" ? state.suggestions : state.prompts.filter((p) => Boolean(p.deletedAt) === (state.view === "trash"));
+  for (const item of items) {
+    const collection = cleanCollection(item.collection);
+    counts.set(collection, (counts.get(collection) || 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+}
+
+function suggestionCorpus(suggestion) {
+  return [suggestion.title, suggestion.collection, suggestion.why, suggestion.content, suggestion.tags.join(" ")]
+    .join("\n")
+    .toLowerCase();
+}
+
+function tokenize(value) {
+  return String(value)
+    .toLowerCase()
+    .split(/[^a-z0-9_.-]+/)
+    .map((token) => token.trim())
+    .filter((token) => token.length > 1);
+}
+
+function suggestionScore(suggestion, queryTokens, contextTokens) {
+  const corpus = suggestionCorpus(suggestion);
+  const tagSet = new Set(suggestion.tags || []);
+  let score = 0;
+
+  for (const token of queryTokens) {
+    if (suggestion.title.toLowerCase().includes(token)) score += 9;
+    if (tagSet.has(token)) score += 7;
+    if (corpus.includes(token)) score += 2;
+  }
+
+  if (!queryTokens.length) {
+    for (const token of contextTokens) {
+      if (tagSet.has(token)) score += 6;
+      else if (corpus.includes(token)) score += 1;
+    }
+  }
+
+  return score;
+}
+
+function filterSuggestions() {
+  const queryTokens = tokenize(state.search);
+  const prompt = selectedPrompt();
+  const contextTokens = prompt
+    ? [...(prompt.tags || []), ...tokenize(prompt.title), ...tokenize(prompt.content).slice(0, 12)]
+    : [];
+
+  const filtered = state.suggestions.filter((suggestion) => {
+    if (state.selectedCollection && cleanCollection(suggestion.collection) !== state.selectedCollection) return false;
+    if (state.selectedTags.size) {
+      for (const tag of state.selectedTags) {
+        if (!suggestion.tags.includes(tag)) return false;
+      }
+    }
+    if (!queryTokens.length) return true;
+    const corpus = suggestionCorpus(suggestion);
+    return queryTokens.every((token) => corpus.includes(token));
+  });
+
+  return filtered
+    .map((suggestion, index) => ({
+      suggestion,
+      index,
+      score: suggestionScore(suggestion, queryTokens, contextTokens),
+    }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map(({ suggestion }) => suggestion);
+}
+
+function relativeDate(value) {
+  if (!value) return "Never";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Unknown";
+  const diffMs = Date.now() - date.getTime();
+  const mins = Math.round(diffMs / 60000);
+  if (mins < 1) return "Now";
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  return date.toLocaleDateString();
+}
+
+// Square brackets require an uppercase name so normal prose and Markdown links stay literal.
+const PLACEHOLDER = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}|\[([A-Z][A-Z0-9_. -]*(?:['’][sS])?)\](?!\()/g;
+function variableKey(name) { return name.trim().replace(/['’][sS]$/, "").toLowerCase().replace(/\s+/g, "_"); }
+function extractVariables(content) {
+  return [...new Set([...String(content).matchAll(PLACEHOLDER)].map((m) => variableKey(m[1] || m[2])))];
+}
+function renderedPrompt() {
+  const prompt = selectedPrompt();
+  if (!prompt) return "";
+  return prompt.content.replace(PLACEHOLDER, (match, curly, square) => {
+    const value = state.variables[variableKey(curly || square)];
+    return value?.trim() ? value + (square && /['’][sS]$/.test(square) ? "'s" : "") : match;
+  });
+}
+function missingVariables() {
+  return extractVariables(selectedPrompt()?.content || "").filter((name) => !state.variables[name]?.trim());
+}
+function refreshUsePreview() {
+  const missing = missingVariables();
+  els.missingInputs.innerHTML = `${icon(missing.length ? "circle-dashed" : "check-circle-2")}<span>${missing.length ? `${missing.length} input${missing.length === 1 ? "" : "s"} to fill` : "Ready to use"}</span>`;
+  els.missingInputs.classList.toggle("needs-input", Boolean(missing.length));
+  els.copyPromptBtn.disabled = Boolean(missing.length) || !selectedPrompt()?.content.trim();
+  els.copyPromptBtn.classList.remove("copied");
+  els.copyPromptBtn.innerHTML = `${icon("copy")}<span>Copy prompt</span>`;
+  els.renderedPrompt.textContent = renderedPrompt();
+  els.commandPreview.textContent = heredocCommand(state.runTool);
+  els.previewStats.textContent = `${renderedPrompt().trim().split(/\s+/).filter(Boolean).length} words`;
+  hydrateIcons();
+}
+function readyToUse() {
+  if (!selectedPrompt() || selectedPrompt().deletedAt) return false;
+  if (!missingVariables().length) return true;
+  setEditing(false);
+  renderVariables(selectedPrompt());
+  refreshUsePreview();
+  els.variableFields.querySelector("input")?.focus();
+  showToast("Fill in the missing inputs first.");
+  return false;
+}
+function setEditing(editing) {
+  if (editing && !state.editing) state.historyAt.delete(state.selectedId);
+  state.editing = editing;
+  if (!editing && state.focusMode) setFocusMode(false);
+  renderDetail();
+  hydrateIcons();
+}
+
+function shellSingleQuote(value) {
+  return `'${String(value).replaceAll("'", "'\"'\"'")}'`;
+}
+
+function heredocMarker(prompt) {
+  const lines = new Set(String(prompt).split(/\r?\n/));
+  const markers = ["PROMPT", "PROMPT_KEEPER", "PK_PROMPT", `PK_${Date.now()}`];
+  return markers.find((marker) => !lines.has(marker)) || `PK_${Math.random().toString(16).slice(2)}`;
+}
+
+function heredocCommand(tool) {
+  const prompt = renderedPrompt().replace(/\n*$/, "");
+  const cwd = state.cwd || state.meta.defaultCwd || ".";
+  const cd = `cd ${shellSingleQuote(cwd)}`;
+  const command = tool === "claude-print" ? "claude --print" : "codex exec --skip-git-repo-check -";
+  const marker = heredocMarker(prompt);
+  return `${cd} && cat <<'${marker}' | ${command}\n${prompt}\n${marker}`;
+}
+
+function updatePrompt(id, patch) {
+  const index = state.prompts.findIndex((prompt) => prompt.id === id);
+  if (index < 0) return;
+  const current = state.prompts[index];
+  const normalizedPatch = { ...patch };
+  if (Object.hasOwn(patch, "collection")) normalizedPatch.collection = cleanCollection(patch.collection);
+  if (Object.hasOwn(patch, "tags")) normalizedPatch.tags = cleanTags(patch.tags);
+  const edited = ["title", "content", "notes", "collection", "tags"].some((key) => Object.hasOwn(normalizedPatch, key) && JSON.stringify(normalizedPatch[key]) !== JSON.stringify(current[key]));
+  if (edited) {
+    let session = state.editSessions.get(id);
+    if (!session || Date.now() - session.lastEdit > 5 * 60000) session = { id: crypto.randomUUID() };
+    session.lastEdit = Date.now();
+    state.editSessions.set(id, session);
+    normalizedPatch.editSessionId = session.id;
+  }
+  if (edited && !Object.hasOwn(patch, "versions") && Date.now() - (state.historyAt.get(id) || 0) > 60000) {
+    const previous = { ...promptSnapshot(current, "Before editing"), sessionId: normalizedPatch.editSessionId };
+    const versions = current.versions || [];
+    if (!sameVersion(previous, versions[0])) current.versions = [previous, ...versions];
+    state.historyAt.set(id, Date.now());
+  }
+  state.prompts[index] = {
+    ...current,
+    ...normalizedPatch,
+    createdAt: current.createdAt,
+    updatedAt: edited ? nowIso() : current.updatedAt,
+  };
+  if (id === state.selectedId) { renderVersions(state.prompts[index]); renderAuditDates(state.prompts[index]); }
+}
+
+function promptSnapshot(prompt, label = "Saved version") {
+  return {
+    id: `version-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    label,
+    createdAt: nowIso(),
+    updatedAt: prompt.updatedAt || "",
+    title: prompt.title,
+    content: prompt.content,
+    collection: cleanCollection(prompt.collection),
+    tags: [...(prompt.tags || [])],
+    notes: cleanString(prompt.notes),
+  };
+}
+
+function sameVersion(a, b) {
+  if (!a || !b) return false;
+  return (
+    a.title === b.title &&
+    a.content === b.content &&
+    cleanCollection(a.collection) === cleanCollection(b.collection) &&
+    cleanString(a.notes) === cleanString(b.notes) &&
+    JSON.stringify(a.tags || []) === JSON.stringify(b.tags || [])
+  );
+}
+
+function savePromptVersion(label = "Saved version", { quiet = false } = {}) {
+  const prompt = selectedPrompt();
+  if (!prompt) return false;
+  const current = promptSnapshot(prompt, label);
+  const versions = Array.isArray(prompt.versions) ? prompt.versions : [];
+  if (sameVersion(current, versions[0])) {
+    if (!quiet) showToast("Current version already saved");
+    return false;
+  }
+  updatePrompt(prompt.id, { versions: [current, ...versions] });
+  renderDetail();
+  hydrateIcons();
+  scheduleSave();
+  if (!quiet) showToast("Version saved");
+  return true;
+}
+
+function restorePromptVersion(versionId) {
+  const prompt = selectedPrompt();
+  if (!prompt || prompt.deletedAt) return;
+  const version = (prompt.versions || []).find((item) => item.id === versionId);
+  if (!version || sameVersion(prompt, version)) return;
+  savePromptVersion("Before restore", { quiet: true });
+  updatePrompt(prompt.id, {
+    title: version.title,
+    content: version.content,
+    collection: version.collection,
+    tags: [...(version.tags || [])],
+    notes: version.notes || "",
+  });
+  state.variables = Object.create(null);
+  render();
+  scheduleSave();
+  showToast("Version restored");
+}
+
+function revisionFields(prompt) {
+  return [
+    ["title", "Name", cleanString(prompt.title)],
+    ["content", "Prompt", cleanString(prompt.content)],
+    ["collection", "Collection", cleanCollection(prompt.collection)],
+    ["tags", "Tags", (prompt.tags || []).join("\n")],
+    ["notes", "Private notes", cleanString(prompt.notes)],
+  ];
+}
+
+function highlightedDifference(parts, side) {
+  return parts.filter(part => side === "current" ? !part.added : !part.removed).map(part => {
+    const text = escapeHtml(part.value);
+    if (!part.added && !part.removed) return text;
+    const tag = part.removed ? "del" : "ins";
+    const value = /^\s+$/.test(part.value)
+      ? `<span class="diff-whitespace" title="Changed whitespace">${text.replaceAll(" ", "&#183;").replaceAll("\t", "&#8677;\t").replaceAll("\r", "&#9229;").replaceAll("\n", "&#8629;\n")}</span>`
+      : text;
+    return `<${tag}>${value}</${tag}>`;
+  }).join("");
+}
+
+function renderComparison() {
+  const comparison = state.comparison;
+  const prompt = state.prompts.find(item => item.id === comparison?.promptId);
+  const version = prompt?.versions?.find(item => item.id === comparison.versionId);
+  if (!prompt || !version) { els.compareDialog.close(); return; }
+  comparison.current = promptSnapshot(prompt);
+  comparison.target = { ...version, tags: [...(version.tags || [])] };
+  const current = revisionFields(prompt), target = revisionFields(version);
+  const changes = current.filter((field, index) => field[2] !== target[index][2]);
+  els.comparePromptName.textContent = prompt.title;
+  els.compareCurrentDate.textContent = `Last edited ${fullTimestamp(prompt.updatedAt)}`;
+  els.compareSavedDate.textContent = `Saved ${fullTimestamp(version.createdAt)}`;
+  els.compareSummary.textContent = changes.length ? `${changes.length} of ${current.length} fields changed` : "No differences. This revision matches your current prompt.";
+  els.compareRestoreBtn.disabled = !changes.length || Boolean(prompt.deletedAt);
+  els.compareRestoreBtn.title = prompt.deletedAt ? "Restore this prompt from Trash first" : !changes.length ? "This revision is already current" : "";
+  els.compareFields.innerHTML = current.map(([key, label, before], index) => {
+    const after = target[index][2], changed = before !== after;
+    if (!changed && !els.compareUnchanged.checked) return "";
+    // Bound diff cost; a full replacement still shows every character without truncation.
+    const parts = changed ? window.Diff.diffWordsWithSpace(before, after, { timeout: 60, maxEditLength: 5000 })
+      || [{ value: before, removed: true }, { value: after, added: true }] : [{ value: before }];
+    const cell = side => `<pre class="diff-text" aria-label="${escapeHtml(label)}: ${side === "current" ? "current" : "after restore"}">${(side === "current" ? before : after) ? highlightedDifference(parts, side) : '<span class="diff-empty">Empty</span>'}</pre>`;
+    return `<section class="compare-field" data-diff-field="${key}"><h3>${label}<span>${changed ? "Changed" : "Unchanged"}</span></h3><div class="compare-pair"><div><span class="compare-mobile-label">Current</span>${cell("current")}</div><div><span class="compare-mobile-label">After restore</span>${cell("saved")}</div></div></section>`;
+  }).join("");
+  els.compareFields.hidden = !changes.length && !els.compareUnchanged.checked;
+  els.compareFields.scrollTop = 0;
+}
+
+function openRevisionComparison(versionId) {
+  const prompt = selectedPrompt();
+  if (!prompt?.versions?.some(version => version.id === versionId)) return;
+  state.comparison = { promptId: prompt.id, versionId };
+  els.compareVersionSelect.innerHTML = prompt.versions.map(version => `<option value="${escapeHtml(version.id)}">${escapeHtml(version.label || "Saved revision")} / ${escapeHtml(fullTimestamp(version.createdAt))}</option>`).join("");
+  els.compareVersionSelect.value = versionId;
+  els.compareUnchanged.checked = false;
+  els.compareNotice.hidden = true;
+  renderComparison();
+  els.compareDialog.showModal();
+  els.compareCancelBtn.focus();
+}
+
+function restoreComparedRevision() {
+  const comparison = state.comparison;
+  const prompt = selectedPrompt();
+  const version = prompt?.versions?.find(item => item.id === comparison?.versionId);
+  if (!comparison || prompt?.id !== comparison.promptId || !version || prompt.deletedAt) {
+    els.compareDialog.close();
+    showToast("This revision is no longer available to restore");
+    return;
+  }
+  if (!sameVersion(prompt, comparison.current) || !sameVersion(version, comparison.target)) {
+    renderComparison();
+    els.compareNotice.textContent = "This prompt changed while you were comparing. Review the updated differences before restoring.";
+    els.compareNotice.hidden = false;
+    return;
+  }
+  els.compareDialog.close();
+  restorePromptVersion(version.id);
+}
+
+function markPromptUsed(id) {
+  const prompt = state.prompts.find((item) => item.id === id);
+  if (!prompt) return;
+  updatePrompt(id, {
+    lastUsedAt: nowIso(),
+    useCount: (prompt.useCount || 0) + 1,
+  });
+  renderFilters();
+  renderList();
+  hydrateIcons();
+  scheduleSave();
+}
+
+function nativeMessage(body) { window.webkit?.messageHandlers?.promptKeeper?.postMessage(body); }
+
+function launcherMatches() {
+  const query = $("#launcherSearch").value.trim().toLowerCase();
+  const terms = query.split(/\s+/).filter(Boolean);
+  return sortedPrompts(state.prompts.filter(prompt => !prompt.deletedAt && terms.every(term => [prompt.title, prompt.collection, prompt.content, ...prompt.tags].join("\n").toLowerCase().includes(term))))
+    .map((prompt, index) => ({ prompt, score: query && prompt.title.toLowerCase().startsWith(query) ? 2 : query && prompt.title.toLowerCase().includes(query) ? 1 : 0, index }))
+    .sort((a, b) => b.score - a.score || a.index - b.index).slice(0, 30).map(item => item.prompt);
+}
+
+function renderLauncherResults() {
+  const matches = launcherMatches();
+  state.launcherIndex = Math.max(0, Math.min(state.launcherIndex, matches.length - 1));
+  $("#launcherStatus").textContent = matches.length ? `${matches.length} prompt${matches.length === 1 ? "" : "s"}${matches.length === 30 ? " shown" : ""}` : "No matching prompts";
+  $("#launcherResults").innerHTML = matches.map((prompt, index) => `<div id="launcher-result-${index}" role="option" aria-selected="${index === state.launcherIndex}" data-launcher-id="${escapeHtml(prompt.id)}"><span class="launcher-result-icon">${icon(prompt.favorite ? "star" : "file-text")}</span><div><strong>${escapeHtml(prompt.title)}</strong><p>${escapeHtml(prompt.collection)}${prompt.tags.length ? ` · ${escapeHtml(prompt.tags.join(", "))}` : ""}</p></div>${icon("chevron-right")}</div>`).join("");
+  $("#launcherSearch").setAttribute("aria-expanded", String(Boolean(matches.length)));
+  if (matches.length) $("#launcherSearch").setAttribute("aria-activedescendant", `launcher-result-${state.launcherIndex}`);
+  else $("#launcherSearch").removeAttribute("aria-activedescendant");
+  hydrateIcons();
+}
+
+async function refreshLauncher({ force = false } = {}) {
+  if ((!force && state.launcherId) || state.launcherBusy || state.saveRevision !== state.savedRevision) return;
+  try {
+    const response = await fetch("/api/state");
+    if (!response.ok) throw new Error("Refresh failed");
+    const payload = await response.json();
+    state.prompts = payload.store.prompts; state.basePrompts = structuredClone(payload.store.prompts);
+    state.serverRevision = payload.revision; state.meta = payload.meta;
+    renderLauncherResults();
+  } catch { $("#launcherStatus").textContent = "Could not refresh. Showing the last loaded library."; }
+}
+
+function openLauncher() {
+  if (!state.loaded || $("dialog[open]")) return;
+  state.launcherId = ""; state.launcherIndex = 0;
+  $("#launcherSearchView").hidden = false; $("#launcherPromptView").hidden = true;
+  $("#launcherSearch").value = "";
+  renderLauncherResults();
+  $("#launcherDialog").showModal();
+  $("#launcherSearch").focus();
+  void refreshLauncher();
+}
+
+function closeLauncher() {
+  if (LAUNCHER_MODE && window.webkit?.messageHandlers?.promptKeeper) nativeMessage({ type: "dismiss" });
+  else if (LAUNCHER_MODE) { location.href = "/"; }
+  else $("#launcherDialog").close();
+}
+
+function launcherText(prompt) {
+  return prompt.content.replace(PLACEHOLDER, (match, curly, square) => {
+    const key = variableKey(curly || square), value = state.launcherValues[key]?.trim();
+    return value ? `${value}${square && /['’][sS]$/.test(square) ? "'s" : ""}` : match;
+  });
+}
+
+function updateLauncherPreview() {
+  const prompt = state.prompts.find(item => item.id === state.launcherId);
+  if (!prompt) return;
+  $("#launcherPreview").textContent = launcherText(prompt);
+  const missing = extractVariables(prompt.content).filter(key => !state.launcherValues[key]?.trim());
+  $("#launcherMissing").textContent = missing.length ? `${missing.length} input${missing.length === 1 ? "" : "s"} to fill` : "Ready to copy";
+  $("#launcherCopyBtn").disabled = Boolean(missing.length) || !prompt.content.trim() || state.launcherBusy;
+}
+
+function selectLauncherPrompt(id) {
+  const prompt = state.prompts.find(item => item.id === id && !item.deletedAt);
+  if (!prompt) return;
+  state.launcherId = id; state.launcherValues = Object.create(null);
+  $("#launcherSearchView").hidden = true; $("#launcherPromptView").hidden = false;
+  $("#launcherPromptTitle").textContent = prompt.title; $("#launcherPromptCollection").textContent = prompt.collection;
+  $("#launcherVariables").innerHTML = extractVariables(prompt.content).map(key => `<label class="variable-field"><span>${escapeHtml(key.replaceAll("_", " ").replace(/^./, letter => letter.toUpperCase()))}</span><input data-launcher-var="${escapeHtml(key)}" autocomplete="off" /></label>`).join("");
+  updateLauncherPreview();
+  ($("#launcherVariables input") || $("#launcherCopyBtn")).focus();
+}
+
+async function copyLauncherPrompt() {
+  const prompt = state.prompts.find(item => item.id === state.launcherId && !item.deletedAt);
+  if (!prompt || $("#launcherCopyBtn").disabled) return;
+  state.launcherBusy = true; updateLauncherPreview();
+  try {
+    if (!await copyText(launcherText(prompt), "Prompt")) { $("#launcherMissing").textContent = "Copy failed. Try again."; return; }
+    markPromptUsed(prompt.id);
+    void saveStore();
+    $("#launcherMissing").textContent = "Copied";
+    if (LAUNCHER_MODE && window.webkit?.messageHandlers?.promptKeeper) nativeMessage({ type: "dismiss" });
+    else showToast("Prompt copied");
+  } finally { state.launcherBusy = false; $("#launcherCopyBtn").disabled = false; }
+}
+
+async function openBackups() {
+  if (state.backupBusy) return;
+  els.settingsDialog.close();
+  $("#backupsListView").hidden = false; $("#backupReviewView").hidden = true;
+  if (!$("#backupsDialog").open) $("#backupsDialog").showModal();
+  $("#backupsStatus").textContent = "Loading backups";
+  try {
+    const response = await fetch("/api/backups");
+    if (!response.ok) throw new Error("Could not load backups. Retry when the local server is available.");
+    const payload = await response.json();
+    state.meta.sessionToken = payload.sessionToken; state.backupRevision = payload.libraryRevision;
+    $("#backupNowBtn").disabled = payload.libraryRevision === "unavailable";
+    $("#backupsStatus").textContent = payload.warning || (payload.backups[0] ? `Last backup ${fullTimestamp(payload.backups[0].createdAt)}` : "No backups yet");
+    const reasons = { daily: "Daily backup", manual: "Manual backup", migration: "Original library", "before-restore": "Before restoring" };
+    $("#backupsList").innerHTML = payload.backups.map(backup => `<article class="backup-row"><div><strong>${escapeHtml(reasons[backup.reason] || "Library backup")}</strong><time datetime="${escapeHtml(backup.createdAt)}">${escapeHtml(fullTimestamp(backup.createdAt))}</time><p>${backup.promptCount} prompts · ${backup.revisionCount} revisions</p></div><button class="btn ghost small" data-review-backup="${escapeHtml(backup.id)}">Review</button></article>`).join("") || '<p class="muted">No backups are available.</p>';
+  } catch (error) { $("#backupsStatus").textContent = error.message; }
+}
+
+async function reviewBackup(id) {
+  if (state.backupBusy) return;
+  if (state.saveBlocked || state.saveRevision !== state.savedRevision || state.saveInFlight) { $("#backupsStatus").textContent = "Finish saving your changes before restoring a backup."; return; }
+  $("#backupsStatus").textContent = "Verifying backup";
+  try {
+    const response = await fetch(`/api/backups/${encodeURIComponent(id)}`);
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "Could not verify backup.");
+    state.backupReview = payload;
+    $("#backupsListView").hidden = true; $("#backupReviewView").hidden = false;
+    $("#backupsStatus").textContent = "Backup verified";
+    $("#backupReviewTitle").textContent = fullTimestamp(payload.backup.createdAt);
+    const counts = status => payload.prompts.filter(prompt => prompt.status === status).length;
+    $("#backupReviewSummary").textContent = `${counts("change")} changed · ${counts("add")} restored · ${counts("trash")} moved to Trash · ${counts("unchanged")} unchanged`;
+    const labels = { add: "Restore", change: "Change", trash: "Keep in Trash", unchanged: "Unchanged" };
+    $("#backupReviewPrompts").innerHTML = payload.prompts.filter(prompt => prompt.status !== "unchanged").map(prompt => `<div><span>${escapeHtml(prompt.title)}</span><small>${labels[prompt.status]}</small></div>`).join("") || '<p class="muted">All prompt content already matches this backup.</p>';
+    $("#backupRestoreSafety").textContent = payload.recovering ? "The damaged database will be preserved before recovery." : "Your current library will be backed up first. Newer prompts will stay in Trash.";
+    $("#restoreBackupBtn").disabled = !payload.recovering && payload.prompts.every(prompt => prompt.status === "unchanged");
+  } catch (error) { $("#backupsStatus").textContent = error.message; }
+}
+
+async function restoreBackup() {
+  if (state.backupBusy || !state.backupReview || $("#restoreBackupBtn").disabled) return;
+  state.backupBusy = true; $("#restoreBackupBtn").disabled = true;
+  $("#backupsStatus").textContent = "Restoring backup";
+  try {
+    const response = await fetch(`/api/backups/${encodeURIComponent(state.backupReview.backup.id)}/restore`, { method: "POST", headers: requestHeaders({ "If-Match": state.backupReview.libraryRevision }), body: "{}" });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "Restore failed. Your library has not been replaced.");
+    state.savedRevision = state.saveRevision; state.saveBlocked = false;
+    localStorage.removeItem(DRAFT_KEY);
+    await loadStore();
+    $("#backupsDialog").close();
+    showToast("Backup restored. Your previous library is recoverable in Backups.");
+  } catch (error) { $("#backupsStatus").textContent = error.message; }
+  finally { state.backupBusy = false; $("#restoreBackupBtn").disabled = false; }
+}
+
+function scheduleSave() {
+  state.saveRevision += 1;
+  persistDraft();
+  if (state.saveBlocked) return;
+  setSaveState("Saving changes");
+  clearTimeout(state.saveTimer);
+  state.saveTimer = setTimeout(saveStore, 350);
+}
+
+async function saveStore() {
+  clearTimeout(state.saveTimer);
+  if (!state.loaded || state.saveInFlight || state.saveBlocked) return;
+  state.saveInFlight = true;
+  const revision = state.saveRevision;
+  setSaveState("Saving changes");
+  els.retrySaveBtn.hidden = true;
+  let succeeded = false;
+  try {
+    const changes = state.prompts.flatMap(prompt => {
+      const previous = state.basePrompts.find(item => item.id === prompt.id);
+      if (JSON.stringify(previous) === JSON.stringify(prompt)) return [];
+      const known = new Set(previous?.versions?.map(version => version.id));
+      return [{ ...prompt, versions: (prompt.versions || []).filter(version => !known.has(version.id)) }];
+    });
+    const response = await fetch("/api/state", {
+      method: "PUT",
+      headers: requestHeaders({ "If-Match": state.serverRevision }),
+      body: JSON.stringify({ changes }),
+    });
+    if (response.status === 409 || response.status === 403) {
+      state.rebaseAttempts += 1;
+      if (state.rebaseAttempts > 3) throw new Error("The library is changing in another window. Wait a moment and retry");
+      const latestResponse = await fetch("/api/state");
+      if (!latestResponse.ok) throw new Error("Unable to check the latest library.");
+      const latest = await latestResponse.json();
+      const merged = mergePrompts(state.basePrompts, state.prompts, latest.store.prompts);
+      if (merged.conflicts.length) {
+        state.saveBlocked = true;
+        showRecovery("Another window edited the same prompt. Keep both versions to preserve your work.", { prompts: state.prompts, basePrompts: state.basePrompts, revision: state.serverRevision });
+        els.recoverDraftBtn.textContent = "Keep both versions";
+        setSaveState("Save conflict");
+        return;
+      }
+      state.prompts = merged.prompts;
+      state.basePrompts = structuredClone(latest.store.prompts);
+      state.serverRevision = latest.revision;
+      state.meta = latest.meta;
+      succeeded = true;
+      state.saveRevision += 1;
+      persistDraft();
+      render();
+      return;
+    }
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "Save failed");
+    if (!Array.isArray(payload.store?.prompts)) throw new Error("Invalid save response");
+    // Apply server normalization only when no edits arrived during this request.
+    state.savedRevision = revision;
+    state.rebaseAttempts = 0;
+    state.serverRevision = payload.revision;
+    state.basePrompts = structuredClone(payload.store.prompts);
+    succeeded = true;
+    if (revision === state.saveRevision) {
+      state.prompts = payload.store.prompts;
+      if (selectedPrompt()) { renderVersions(selectedPrompt()); renderAuditDates(selectedPrompt()); }
+      renderFilters();
+      renderList();
+      hydrateIcons();
+      localStorage.removeItem(DRAFT_KEY);
+      if (!state.recoveryDraft) els.recoveryBanner.hidden = true;
+      setSaveState("All changes saved");
+    } else {
+      persistDraft();
+    }
+  } catch (error) {
+    state.rebaseAttempts = 0;
+    setSaveState("Changes not saved");
+    els.retrySaveBtn.hidden = false;
+    const safety = state.draftAvailable ? "Your edits are kept on this device." : "Your edits are only in this window. Download them before closing.";
+    showRecovery(`${error.message === "Failed to fetch" ? "The local server is unavailable" : error.message}. ${safety}`);
+    showToast("Changes are safe in this window. Retry when you're ready.");
+  } finally {
+    state.saveInFlight = false;
+    if (succeeded && revision !== state.saveRevision) void saveStore();
+  }
+}
+
+async function loadStore() {
+  const [response, suggestions] = await Promise.all([fetch("/api/state"), loadSuggestions()]);
+  if (!response.ok) throw new Error("Unable to load prompt store.");
+  const payload = await response.json();
+  state.prompts = payload.store.prompts;
+  state.basePrompts = structuredClone(payload.store.prompts);
+  state.serverRevision = payload.revision;
+  state.loaded = true;
+  els.newPromptBtn.disabled = false;
+  $("#quickLaunchBtn").disabled = false;
+  $("#launcherSearch").disabled = false;
+  state.suggestions = suggestions;
+  state.meta = payload.meta || {};
+  if (state.meta.backupWarning) showToast(state.meta.backupWarning);
+  state.cwd = localStorage.getItem("promptKeeper.cwd") || state.meta.defaultCwd || "";
+  state.sort = localStorage.getItem("promptKeeper.sort") || "smart";
+  state.mode = localStorage.getItem("promptKeeper.mode") || "library";
+  state.selectedCollection = localStorage.getItem("promptKeeper.selectedCollection") || "";
+  if (state.mode !== "library" && state.mode !== "foundry") state.mode = "library";
+  state.selectedId = localStorage.getItem("promptKeeper.selectedId") || state.prompts.find((p) => !p.deletedAt)?.id || "";
+  state.selectedSuggestionId = localStorage.getItem("promptKeeper.selectedSuggestionId") || state.suggestions[0]?.id || "";
+  if (!selectedPrompt() || selectedPrompt().deletedAt) state.selectedId = state.prompts.find((p) => !p.deletedAt)?.id || "";
+  if (!selectedSuggestion()) state.selectedSuggestionId = state.suggestions[0]?.id || "";
+  els.cwdInput.value = state.cwd;
+  els.sortSelect.value = state.sort;
+  setSaveState("All changes saved");
+  try {
+    const drafts = Object.keys(localStorage).filter((key) => key === "promptKeeper.draft" || key.startsWith("promptKeeper.draft.")).flatMap((key) => {
+      try {
+        const draft = JSON.parse(localStorage.getItem(key));
+        if (!Array.isArray(draft?.prompts) || !Array.isArray(draft?.basePrompts)) return [];
+        const prompts = hydrateDraft(draft.prompts, state.prompts), basePrompts = hydrateDraft(draft.basePrompts, state.prompts);
+        if (JSON.stringify(prompts) === JSON.stringify(state.prompts)) { localStorage.removeItem(key); return []; }
+        return [{ ...draft, prompts, basePrompts, key }];
+      } catch { return []; }
+    }).sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+    if (drafts.length) {
+      showRecovery("Unfinished edits are available on this device.", drafts[0]);
+      els.recoverDraftBtn.textContent = "Restore draft";
+    }
+  } catch { /* The server library remains usable if browser recovery storage is disabled. */ }
+  render();
+}
+
+async function loadSuggestions() {
+  try {
+    const response = await fetch("./data/suggestions.json");
+    if (!response.ok) throw new Error("No suggestions found.");
+    const payload = await response.json();
+    const suggestions = Array.isArray(payload.suggestions) ? payload.suggestions : [];
+    return suggestions.map((suggestion, index) => ({
+      id: cleanString(suggestion.id, `suggestion-${index}`),
+      title: cleanString(suggestion.title, "Untitled suggestion"),
+      collection: cleanString(suggestion.collection, "Foundry"),
+      tags: cleanTags(suggestion.tags || []),
+      why: cleanString(suggestion.why),
+      content: cleanString(suggestion.content),
+    }));
+  } catch (error) {
+    showToast("Suggestion catalog failed to load");
+    return [];
+  }
+}
+
+function renderFilters() {
+  const active = state.prompts.filter((prompt) => !prompt.deletedAt);
+  const recentCount = active.filter((prompt) => prompt.lastUsedAt).length;
+  const views = [
+    ["all", "All prompts", "files", active.length],
+    ["favorites", "Favorites", "star", active.filter((prompt) => prompt.favorite).length],
+    ["recent", "Recent", "clock-3", recentCount],
+    ["trash", "Trash", "trash-2", state.prompts.length - active.length],
+    ["foundry", "Discover", "compass", state.suggestions.length],
+  ];
+
+  els.viewFilters.innerHTML = views
+    .map(
+      ([id, label, iconName, count]) => `
+        <button class="filter-btn ${
+          id === "foundry" ? (state.mode === "foundry" ? "active" : "") : state.mode === "library" && state.view === id ? "active" : ""
+        }" type="button" data-view="${id}">
+          <span class="filter-label">${icon(iconName)}<span>${label}</span></span>
+          <span class="count-pill">${count}</span>
+        </button>
+      `,
+    )
+    .join("");
+
+  const counts = tagCounts();
+  els.tagFilterSummary.textContent = state.selectedTags.size
+    ? `${state.selectedTags.size} active`
+    : String(counts.length);
+  if (state.selectedTags.size) els.tagFilterGroup.open = true;
+  els.tagFilters.innerHTML =
+    counts
+      .map(
+        ([tag, count]) => `
+          <button class="tag-btn ${state.selectedTags.has(tag) ? "active" : ""}" type="button" data-tag="${escapeHtml(tag)}">
+            <span class="tag-label"><span>${escapeHtml(tag)}</span></span>
+            <span class="count-pill">${count}</span>
+          </button>
+        `,
+      )
+      .join("") || `<div class="no-vars">No tags</div>`;
+
+  const collections = collectionCounts();
+  if (state.selectedCollection && !collections.some(([collection]) => collection === state.selectedCollection)) {
+    state.selectedCollection = "";
+    localStorage.removeItem("promptKeeper.selectedCollection");
+  }
+  els.packFilterSummary.textContent = state.selectedCollection || String(collections.length);
+  els.collectionOptions.innerHTML = collections.map(([name]) => `<option value="${escapeHtml(name)}"></option>`).join("");
+  if (state.selectedCollection) els.packFilterGroup.open = true;
+  els.collectionFilters.innerHTML =
+    collections
+      .map(
+        ([collection, count]) => `
+          <button class="tag-btn ${state.selectedCollection === collection ? "active" : ""}" type="button" data-collection="${escapeHtml(collection)}">
+            <span class="tag-label"><span class="collection-dot" data-color="${collectionColor(collection)}"></span><span>${escapeHtml(collection)}</span></span>
+            <span class="count-pill">${count}</span>
+          </button>
+        `,
+      )
+      .join("") || `<div class="no-vars">No packs</div>`;
+}
+
+function resetFilters() {
+  state.listLimit = 60;
+  state.search = "";
+  state.selectedTags.clear();
+  state.selectedCollection = "";
+  state.view = "all";
+  els.searchInput.value = "";
+  localStorage.setItem("promptKeeper.selectedCollection", "");
+  render();
+}
+
+function setFocusMode(enabled) {
+  state.focusMode = enabled;
+  document.body.classList.toggle("writing-mode", enabled);
+  els.focusBtn.innerHTML = icon(enabled ? "minimize-2" : "maximize-2");
+  els.focusBtn.title = enabled ? "Exit focus" : "Focus editor";
+  els.focusBtn.setAttribute("aria-label", els.focusBtn.title);
+  els.focusBtn.setAttribute("aria-pressed", String(enabled));
+  if (enabled) els.contentInput.focus();
+  hydrateIcons();
+}
+
+function renderList() {
+  const filters = [state.search.trim() && `Search: ${state.search.trim()}`, state.selectedCollection && `Pack: ${state.selectedCollection}`, ...[...state.selectedTags].map((tag) => `#${tag}`), state.view !== "all" && state.view].filter(Boolean);
+  els.activeFilters.textContent = filters.join(" · ");
+  els.activeFilters.hidden = !filters.length;
+  els.resetFiltersBtn.hidden = !filters.length;
+  if (state.mode !== "library" && state.focusMode) setFocusMode(false);
+  els.searchInput.placeholder = state.mode === "foundry" ? "Search templates" : "Search your prompts";
+  els.listContext.textContent = state.mode === "foundry" ? "Curated templates" : state.view === "trash" ? "Nothing is permanently deleted" : "Your reusable ideas";
+  els.libraryTotal.textContent = `${state.prompts.filter((p) => !p.deletedAt).length} prompts in your library`;
+  els.foundryToggleBtn.classList.toggle("active", state.mode === "foundry");
+
+  if (state.mode === "foundry") {
+    renderSuggestionList();
+    return;
+  }
+
+  els.listTitle.textContent = ({all:"All prompts",favorites:"Favorites",recent:"Recently used",trash:"Trash"})[state.view] || "All prompts";
+  els.sortSelect.hidden = state.view === "recent" || state.view === "trash";
+  const prompts = filterPrompts();
+  if (!state.editing && !prompts.some((p) => p.id === state.selectedId)) {
+    state.selectedId = prompts[0]?.id || "";
+    state.variables = Object.create(null);
+  }
+  els.resultCount.textContent = String(prompts.length);
+  els.promptList.innerHTML =
+    prompts.slice(0, state.listLimit)
+      .map((prompt) => {
+        return `
+          <article class="prompt-card ${prompt.id === state.selectedId ? "active" : ""}" data-prompt-id="${escapeHtml(prompt.id)}">
+            <button class="card-select" type="button" aria-label="Open ${escapeHtml(prompt.title)}" ${prompt.id === state.selectedId ? 'aria-current="true"' : ""}></button>
+            <span class="card-top">
+              <span class="card-title">${escapeHtml(prompt.title)}</span>
+              ${prompt.favorite ? icon("star", "star-icon") : ""}
+            </span>
+            <span class="card-body">${escapeHtml(prompt.content || "Empty prompt")}</span>
+            <span class="card-bottom"><span class="collection-dot" data-color="${collectionColor(prompt.collection)}"></span><span class="card-collection">${escapeHtml(cleanCollection(prompt.collection))}</span><span>&middot; ${prompt.deletedAt ? "In Trash" : `<time datetime="${escapeHtml(prompt.updatedAt)}" title="Last edited ${escapeHtml(fullTimestamp(prompt.updatedAt))}">${escapeHtml(relativeDate(prompt.updatedAt))}</time>`}</span></span>
+            ${prompt.deletedAt ? "" : `<button class="card-quick" type="button" title="${extractVariables(prompt.content).length ? "Fill in prompt" : "Copy prompt"}" aria-label="Use ${escapeHtml(prompt.title)}" data-copy-prompt-id="${escapeHtml(prompt.id)}">${icon(extractVariables(prompt.content).length ? "arrow-up-right" : "copy")}</button>`}
+          </article>
+        `;
+      })
+      .join("") || `<div class="search-empty">${icon(state.view === "trash" ? "trash-2" : "search")}<strong>${state.view === "trash" ? "Trash is empty" : state.view === "favorites" ? "No favorites yet" : state.view === "recent" ? "No recent prompts" : state.prompts.filter((p) => !p.deletedAt).length ? "No matching prompts" : "Your library starts here"}</strong><p>${state.view === "trash" ? "Moved prompts will appear here." : "Create a prompt or browse your library."}</p><button class="btn ghost" data-empty-action="${state.prompts.filter((p) => !p.deletedAt).length ? "reset" : "new"}">${state.prompts.filter((p) => !p.deletedAt).length ? "Show all prompts" : "New prompt"}</button></div>`;
+  if (prompts.length > state.listLimit) els.promptList.insertAdjacentHTML("beforeend", `<button class="btn ghost load-more" data-empty-action="more">Show more (${prompts.length - state.listLimit})</button>`);
+}
+
+function renderSuggestionList() {
+  els.listTitle.textContent = "Discover";
+  els.sortSelect.hidden = true;
+  const suggestions = filterSuggestions();
+  if (suggestions.length && !suggestions.some((suggestion) => suggestion.id === state.selectedSuggestionId)) {
+    state.selectedSuggestionId = suggestions[0].id;
+    localStorage.setItem("promptKeeper.selectedSuggestionId", state.selectedSuggestionId);
+  } else if (!suggestions.length) {
+    state.selectedSuggestionId = "";
+  }
+
+  els.resultCount.textContent = String(suggestions.length);
+  els.promptList.innerHTML =
+    suggestions
+      .map((suggestion) => {
+        const added = state.prompts.some((p) => !p.deletedAt && p.content.trim() === suggestion.content.trim());
+        return `
+          <article class="prompt-card suggestion-card ${suggestion.id === state.selectedSuggestionId ? "active" : ""}" data-suggestion-id="${escapeHtml(suggestion.id)}">
+            <button class="card-select" type="button" aria-label="Open ${escapeHtml(suggestion.title)}"></button>
+            <span class="card-top">
+              <span class="card-title">${escapeHtml(suggestion.title)}</span>
+              ${added ? icon("check", "added-icon") : ""}
+            </span>
+            <span class="card-body">${escapeHtml(suggestion.why || suggestion.content)}</span>
+            <span class="card-bottom"><span class="collection-dot" data-color="1"></span>${escapeHtml(suggestion.collection)}</span>
+            <button class="card-quick" type="button" title="${added ? "Open in library" : "Add to library"}" aria-label="${added ? "Open" : "Add"} ${escapeHtml(suggestion.title)}" data-import-suggestion-id="${escapeHtml(suggestion.id)}">${icon(added ? "arrow-up-right" : "plus")}</button>
+          </article>
+        `;
+      })
+      .join("") || `<div class="search-empty"><strong>No matching templates</strong><p>Try fewer words or clear your filters.</p><button class="btn ghost" data-empty-action="reset">Clear search & filters</button></div>`;
+}
+
+function renderVariables(prompt) {
+  const names = extractVariables(prompt.content);
+  els.variableSection.hidden = !names.length;
+  for (const key of Object.keys(state.variables)) {
+    if (!names.includes(key)) delete state.variables[key];
+  }
+  els.detailsSummary.textContent = `${prompt.tags.length} tags`;
+  els.clearVarsBtn.hidden = !names.length;
+  els.variableFields.innerHTML =
+    names
+      .map(
+        (name) => `
+          <div class="var-field">
+            <label for="var-${escapeHtml(name)}">${escapeHtml(name.replaceAll("_", " "))}</label>
+            <input id="var-${escapeHtml(name)}" data-var="${escapeHtml(name)}" type="text" value="${escapeHtml(state.variables[name] || "")}" />
+          </div>
+        `,
+      )
+      .join("") || `<div class="no-vars">No blanks to fill. This prompt is ready to use.</div>`;
+}
+
+function renderPromptBrief(prompt) {
+  els.promptBrief.textContent = `${prompt.content.trim().split(/\s+/).filter(Boolean).length} words · ${extractVariables(prompt.content).length} inputs`;
+}
+
+function tagSuggestionPool(prompt) {
+  const currentTags = new Set(cleanTags(prompt?.tags || []));
+  const defaults = ["code", "debugging", "design", "planning", "product", "qa", "research", "writing"];
+  const counts = new Map();
+  for (const tag of defaults) counts.set(tag, 1);
+  for (const item of [...state.prompts, ...state.suggestions]) {
+    for (const tag of cleanTags(item.tags || [])) {
+      counts.set(tag, (counts.get(tag) || 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .filter(([tag]) => !currentTags.has(tag))
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 10)
+    .map(([tag]) => tag);
+}
+
+function renderTagEditor(prompt) {
+  const tags = cleanTags(prompt.tags || []);
+  els.tagEditorList.innerHTML = tags.length
+    ? tags
+        .map(
+          (tag) => `
+            <button class="tag-pill" type="button" data-remove-tag="${escapeHtml(tag)}" title="Remove ${escapeHtml(tag)}">
+              <span>${escapeHtml(tag)}</span>${icon("x")}
+            </button>
+          `,
+        )
+        .join("")
+    : `<span class="tag-empty">No tags yet</span>`;
+
+  const suggestions = tagSuggestionPool(prompt).slice(0, 5);
+  els.tagSuggestions.innerHTML = suggestions
+    .map(
+      (tag) => `
+        <button class="tag-suggestion" type="button" data-add-tag="${escapeHtml(tag)}">
+          ${icon("plus")}<span>${escapeHtml(tag)}</span>
+        </button>
+      `,
+    )
+    .join("");
+}
+
+function refreshAfterTagChange() {
+  const prompt = selectedPrompt();
+  if (!prompt) return;
+  renderPromptBrief(prompt);
+  renderTagEditor(prompt);
+  renderFilters();
+  renderList();
+  hydrateIcons();
+  scheduleSave();
+}
+
+function addTagsToSelected(value) {
+  const prompt = selectedPrompt();
+  if (!prompt) return false;
+  const incoming = cleanTags(value);
+  if (!incoming.length) return false;
+  const nextTags = cleanTags([...prompt.tags, ...incoming]);
+  const changed = nextTags.length !== cleanTags(prompt.tags).length;
+  els.tagInput.value = "";
+  if (!changed) {
+    showToast(incoming.length === 1 ? "Tag already exists" : "Tags already exist");
+    return false;
+  }
+  updatePrompt(prompt.id, { tags: nextTags });
+  refreshAfterTagChange();
+  showToast(incoming.length === 1 ? "Tag added" : "Tags added");
+  return true;
+}
+
+function removeTagFromSelected(tag) {
+  const prompt = selectedPrompt();
+  if (!prompt) return;
+  const clean = cleanTag(tag);
+  const nextTags = cleanTags(prompt.tags).filter((item) => item !== clean);
+  state.selectedTags.delete(clean);
+  updatePrompt(prompt.id, { tags: nextTags });
+  refreshAfterTagChange();
+  showToast("Tag removed");
+}
+
+function renderVersions(prompt) {
+  if (state.historyPromptId !== prompt.id) { state.historyPromptId = prompt.id; state.historyLimit = 10; }
+  const versions = Array.isArray(prompt.versions) ? prompt.versions : [];
+  els.versionCount.textContent = String(versions.length);
+  const groups = [];
+  for (const version of versions) {
+    const previous = groups.at(-1);
+    if (version.sessionId && previous?.[0].sessionId === version.sessionId) previous.push(version);
+    else groups.push([version]);
+  }
+  const row = (version, label = version.label || "Saved revision") => `
+          <article class="version-row">
+            <div>
+              <details><summary>${escapeHtml(label)}</summary><div class="revision-meta"><strong>${escapeHtml(version.title)}</strong><span>${escapeHtml(cleanCollection(version.collection))}${version.tags?.length ? ` / ${escapeHtml(version.tags.join(", "))}` : ""}</span>${version.updatedAt ? `<span>Last edited ${escapeHtml(fullTimestamp(version.updatedAt))}</span>` : ""}</div><pre class="history-preview">${escapeHtml(version.content)}</pre>${version.notes ? `<div class="revision-notes"><strong>Notes</strong><p>${escapeHtml(version.notes)}</p></div>` : ""}</details>
+              <time datetime="${escapeHtml(version.createdAt)}" title="${escapeHtml(version.createdAt)}">${escapeHtml(fullTimestamp(version.createdAt))}</time>
+            </div>
+            <button class="mini-btn" type="button" data-compare-version-id="${escapeHtml(version.id)}">${icon("git-compare-arrows")}Compare</button>
+          </article>
+        `;
+  els.versionList.innerHTML = groups.slice(0, state.historyLimit).map(group => group.length === 1 ? row(group[0]) : `<section class="history-session">${row(group.at(-1), "Before this editing session")}<details class="session-checkpoints"><summary>${group.length - 1} intermediate checkpoint${group.length === 2 ? "" : "s"}</summary>${group.slice(0, -1).map(version => row(version)).join("")}</details></section>`).join("") || `<div class="history-empty">${icon("history")}<span>No previous revisions</span></div>`;
+  if (groups.length > state.historyLimit) els.versionList.insertAdjacentHTML("beforeend", `<button class="mini-btn history-more" data-more-versions>Show earlier revisions (${groups.length - state.historyLimit})</button>`);
+}
+
+function renderDetail() {
+  if (!state.editing && state.focusMode) setFocusMode(false);
+  if (state.mode === "foundry") {
+    renderSuggestionDetail();
+    return;
+  }
+
+  const prompt = selectedPrompt();
+  els.emptyState.hidden = Boolean(prompt);
+  els.suggestionContent.hidden = true;
+  els.detailContent.hidden = !prompt;
+
+  if (!prompt) {
+    if (state.focusMode) setFocusMode(false);
+    hydrateIcons();
+    return;
+  }
+
+  const deleted = Boolean(prompt.deletedAt);
+  els.useTitle.textContent = prompt.title;
+  els.useMeta.innerHTML = `<span class="collection-label"><span class="collection-dot" data-color="${collectionColor(prompt.collection)}"></span>${escapeHtml(cleanCollection(prompt.collection))}</span>`;
+  renderAuditDates(prompt);
+  els.useTags.innerHTML = prompt.tags.map((tag) => `<span class="chip">${escapeHtml(tag)}</span>`).join("");
+  els.useTags.hidden = !prompt.tags.length;
+  els.trashNotice.hidden = !deleted;
+  els.editToggleBtn.hidden = deleted;
+  els.favoriteBtn.hidden = deleted;
+  els.promptMenu.hidden = deleted;
+  els.editorToolbar.hidden = deleted;
+  els.saveVersionBtn.hidden = deleted;
+  els.favoriteBtn.setAttribute("aria-pressed", String(Boolean(prompt.favorite)));
+  els.favoriteBtn.title = prompt.favorite ? "Remove from favorites" : "Add to favorites";
+  els.favoriteBtn.setAttribute("aria-label", els.favoriteBtn.title);
+  els.toolsPanel.hidden = deleted;
+  els.useView.hidden = deleted || state.editing;
+  els.editView.hidden = deleted || !state.editing;
+  for (const [tab, active] of [[els.editToggleBtn, state.editing], [els.useModeBtn, !state.editing]]) {
+    tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+    tab.classList.toggle("active", active);
+  }
+  els.titleInput.value = prompt.title;
+  els.collectionInput.value = cleanCollection(prompt.collection);
+  if (document.activeElement !== els.tagInput) els.tagInput.value = "";
+  els.contentInput.value = prompt.content;
+  els.notesInput.value = prompt.notes || "";
+  els.favoriteBtn.classList.toggle("primary", prompt.favorite);
+  renderPromptBrief(prompt);
+  renderTagEditor(prompt);
+  renderOptimizerBrief(prompt);
+  renderVariables(prompt);
+  renderVersions(prompt);
+  els.renderedPrompt.textContent = renderedPrompt();
+  els.commandPreview.textContent = heredocCommand(state.runTool);
+  els.codexModeBtn.classList.toggle("active", state.runTool === "codex-exec");
+  els.claudeModeBtn.classList.toggle("active", state.runTool === "claude-print");
+  els.codexModeBtn.setAttribute("aria-pressed", String(state.runTool === "codex-exec"));
+  els.claudeModeBtn.setAttribute("aria-pressed", String(state.runTool === "claude-print"));
+  const available = state.runTool === "codex-exec" ? state.meta.tools?.codexExec : state.meta.tools?.claudePrint;
+  els.runBtn.disabled = state.running || !available;
+  els.toolStatus.textContent = available ? "Uses your local CLI account. Provider usage may apply." : `${state.runTool === "codex-exec" ? "Codex" : "Claude"} CLI is not installed or not on PATH. You can still copy the command.`;
+  els.runOutput.hidden = !state.runResults.has(prompt.id);
+  els.runOutput.textContent = state.runResults.get(prompt.id) || "";
+  refreshUsePreview();
+}
+
+function renderSuggestionDetail() {
+  const suggestion = selectedSuggestion();
+  els.detailContent.hidden = true;
+  els.emptyState.hidden = Boolean(suggestion);
+  els.suggestionContent.hidden = !suggestion;
+
+  if (!suggestion) {
+    hydrateIcons();
+    return;
+  }
+
+  els.suggestionCollection.textContent = suggestion.collection;
+  els.suggestionTitle.textContent = suggestion.title;
+  els.suggestionWhy.textContent = suggestion.why;
+  els.suggestionTags.innerHTML = suggestion.tags.map((tag) => `<span class="chip">${escapeHtml(tag)}</span>`).join("");
+  els.suggestionPrompt.textContent = suggestion.content;
+  const added = state.prompts.some((p) => !p.deletedAt && p.content.trim() === suggestion.content.trim());
+  els.addSuggestionBtn.innerHTML = `${icon(added ? "arrow-up-right" : "plus")}<span>${added ? "Open in library" : "Add to library"}</span>`;
+}
+
+function render() {
+  renderFilters();
+  renderList();
+  renderDetail();
+  hydrateIcons();
+}
+
+function createPrompt() {
+  if (!state.loaded) return;
+  els.captureDialog.showModal();
+  els.captureTitle.focus();
+}
+function capturePrompt(event) {
+  event.preventDefault();
+  const title = els.captureTitle.value.trim();
+  const content = els.captureContent.value.trim();
+  if (!title || !content) { showToast("Add a title and prompt first."); return; }
+  const now = nowIso();
+  const prompt = { id: uid(), title, content, collection: "General", tags: [], notes: "", favorite: false, createdAt: now, updatedAt: now, lastUsedAt: "", useCount: 0, versions: [], deletedAt: "" };
+  state.prompts.unshift(prompt);
+  state.selectedId = prompt.id;
+  state.mode = "library";
+  state.editing = false;
+  state.variables = Object.create(null);
+  localStorage.setItem("promptKeeper.selectedId", prompt.id);
+  localStorage.setItem("promptKeeper.mode", "library");
+  resetFilters();
+  scheduleSave();
+  els.captureDialog.close();
+  els.captureForm.reset();
+  showMobileDetail();
+  showToast("Prompt created");
+}
+
+function importSuggestion(id = state.selectedSuggestionId) {
+  const suggestion = state.suggestions.find((item) => item.id === id);
+  if (!suggestion) return;
+
+  const existing = state.prompts.find((prompt) => !prompt.deletedAt && prompt.content.trim() === suggestion.content.trim());
+  if (existing) {
+    state.mode = "library";
+    state.editing = false;
+    state.selectedId = existing.id;
+    state.variables = Object.create(null);
+    localStorage.setItem("promptKeeper.mode", state.mode);
+    localStorage.setItem("promptKeeper.selectedId", state.selectedId);
+    resetFilters();
+    showMobileDetail();
+    showToast("Already in library");
+    return;
+  }
+
+  const now = nowIso();
+  const prompt = {
+    id: uid(),
+    title: suggestion.title,
+    content: suggestion.content,
+    collection: cleanCollection(suggestion.collection),
+    tags: suggestion.tags,
+    notes: suggestion.why ? `Foundry: ${suggestion.why}` : `Foundry: ${suggestion.collection}`,
+    favorite: false,
+    createdAt: now,
+    updatedAt: now,
+    lastUsedAt: "",
+    useCount: 0,
+    versions: [],
+  };
+
+  state.prompts.unshift(prompt);
+  state.mode = "library";
+  state.editing = false;
+  state.view = "all";
+  state.search = "";
+  els.searchInput.value = "";
+  state.selectedTags.clear();
+  state.selectedCollection = "";
+  state.selectedId = prompt.id;
+  state.variables = Object.create(null);
+  localStorage.setItem("promptKeeper.mode", state.mode);
+  localStorage.setItem("promptKeeper.selectedId", state.selectedId);
+  localStorage.removeItem("promptKeeper.selectedCollection");
+  render();
+  scheduleSave();
+  showToast("Added to library");
+  showMobileDetail();
+}
+
+function duplicatePrompt() {
+  const prompt = selectedPrompt();
+  if (!prompt) return;
+  const now = nowIso();
+  const copy = {
+    ...prompt,
+    id: uid(),
+    title: `${prompt.title.slice(0, 175)} copy`,
+    createdAt: now,
+    updatedAt: now,
+    lastUsedAt: "",
+    useCount: 0,
+    versions: [],
+  };
+  const index = state.prompts.findIndex((item) => item.id === prompt.id);
+  state.prompts.splice(index + 1, 0, copy);
+  state.selectedId = copy.id;
+  state.editing = true;
+  els.promptMenu.open = false;
+  state.variables = Object.create(null);
+  localStorage.setItem("promptKeeper.selectedId", state.selectedId);
+  render();
+  scheduleSave();
+}
+
+function deletePrompt() {
+  const prompt = selectedPrompt();
+  if (!prompt || prompt.deletedAt) return;
+  updatePrompt(prompt.id, { deletedAt: nowIso() });
+  els.promptMenu.open = false;
+  state.selectedId = filterPrompts()[0]?.id || "";
+  state.editing = false;
+  state.variables = Object.create(null);
+  render();
+  scheduleSave();
+  showToast("Moved to Trash", () => {
+    updatePrompt(prompt.id, { deletedAt: "" });
+    state.selectedId = prompt.id;
+    resetFilters();
+    scheduleSave();
+  });
+}
+function restoreDeletedPrompt() {
+  const prompt = selectedPrompt();
+  if (!prompt?.deletedAt) return;
+  updatePrompt(prompt.id, { deletedAt: "" });
+  state.editing = false;
+  resetFilters();
+  scheduleSave();
+  showToast("Prompt restored");
+}
+
+function fallbackCopyText(text) {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.left = "-9999px";
+  document.body.appendChild(area);
+  area.select();
+  const copied = document.execCommand("copy");
+  document.body.removeChild(area);
+  if (!copied) throw new Error("Copy failed");
+}
+
+async function copyText(text, label) {
+  try {
+    if (window.webkit?.messageHandlers?.promptKeeper) {
+      await new Promise((resolve, reject) => {
+        const requestId = crypto.randomUUID();
+        const timeout = setTimeout(() => { window.removeEventListener("promptKeeperCopy", acknowledge); reject(new Error("Clipboard acknowledgement timed out")); }, 3000);
+        function acknowledge(event) {
+          if (event.detail?.requestId !== requestId) return;
+          clearTimeout(timeout); window.removeEventListener("promptKeeperCopy", acknowledge);
+          event.detail.ok ? resolve() : reject(new Error("Clipboard unavailable"));
+        }
+        window.addEventListener("promptKeeperCopy", acknowledge);
+        nativeMessage({ type: "copy", text, requestId });
+      });
+    } else {
+      try {
+        if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+        else fallbackCopyText(text);
+      } catch { fallbackCopyText(text); }
+    }
+  } catch {
+    showToast("Copy failed. Clipboard access is unavailable.");
+    return false;
+  }
+  showToast(`${label} copied`);
+  return true;
+}
+
+function showCopyFeedback(id) {
+  if (state.selectedId !== id) return;
+  els.copyPromptBtn.innerHTML = `${icon("check")}<span>Copied</span>`;
+  els.copyPromptBtn.classList.add("copied");
+  hydrateIcons();
+  clearTimeout(showCopyFeedback.timer);
+  showCopyFeedback.timer = setTimeout(() => { if (state.selectedId === id) refreshUsePreview(); }, 1800);
+}
+
+async function copyPromptById(id) {
+  const prompt = state.prompts.find((item) => item.id === id && !item.deletedAt);
+  if (!prompt) return;
+  if (state.selectedId !== id) state.variables = Object.create(null);
+  state.selectedId = id;
+  state.editing = false;
+  render();
+  showMobileDetail();
+  els.useView.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (extractVariables(prompt.content).length) els.variableFields.querySelector("input")?.focus();
+  else if (prompt.content.trim() && await copyText(prompt.content, "Prompt")) markPromptUsed(id);
+}
+
+async function downloadStore(prompts = state.prompts) {
+  const text = JSON.stringify({ version: 2, prompts }, null, 2);
+  const date = new Date();
+  const localDate = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+  const filename = `prompt-keeper-${localDate}.json`;
+  if (window.webkit?.messageHandlers?.promptKeeper) {
+    return new Promise(resolve => {
+      const requestId = crypto.randomUUID();
+      function acknowledge(event) {
+        if (event.detail?.requestId !== requestId) return;
+        window.removeEventListener("promptKeeperExport", acknowledge);
+        resolve(event.detail.status);
+      }
+      window.addEventListener("promptKeeperExport", acknowledge);
+      nativeMessage({ type: "export", text, filename, requestId });
+    });
+  }
+  const blob = new Blob([text], {
+    type: "application/json",
+  });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(link.href);
+  return "saved";
+}
+
+async function exportStore() {
+  const status = await downloadStore();
+  if (status === "saved") showToast("Library exported");
+  else if (status === "failed") showToast("Export failed. Your library is unchanged.");
+}
+
+async function importStore(file) {
+  if (file.size > 5_000_000) { showToast("Choose a JSON file smaller than 5 MB."); return; }
+  const text = await file.text();
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    showToast("That file isn't valid JSON. Your library wasn't changed.");
+    return;
+  }
+  const prompts = Array.isArray(parsed?.prompts) ? parsed.prompts : Array.isArray(parsed) ? parsed : null;
+  if (!prompts || prompts.length > 5000 || prompts.some((p) => !p || typeof p !== "object" || Array.isArray(p) || typeof p.content !== "string" || (p.title !== undefined && typeof p.title !== "string"))) {
+    showToast("Import needs a prompt array");
+    return;
+  }
+  if (prompts.some((p) => p.content.length > 200000 || (p.title?.length || 0) > 180 || (p.notes?.length || 0) > 20000)) {
+    showToast("An imported prompt exceeds the size limits. Nothing was changed.");
+    return;
+  }
+  const imported = prompts.filter((prompt) => prompt && typeof prompt === "object").map((prompt) => ({
+    id: uid(),
+    deletedAt: cleanString(prompt.deletedAt),
+    title: cleanString(prompt.title, "Untitled prompt").trim().slice(0, 180) || "Untitled prompt",
+    content: cleanString(prompt.content).slice(0, 200000),
+    collection: cleanCollection(prompt.collection),
+    tags: cleanTags(prompt.tags || []),
+    notes: cleanString(prompt.notes).slice(0, 20000),
+    favorite: Boolean(prompt.favorite),
+    createdAt: prompt.createdAt || nowIso(),
+    updatedAt: cleanString(prompt.updatedAt, nowIso()),
+    lastUsedAt: prompt.lastUsedAt || "",
+    useCount: Number.isFinite(Number(prompt.useCount)) ? Math.max(0, Number(prompt.useCount)) : 0,
+    versions: Array.isArray(prompt.versions) ? prompt.versions.filter((v) => v && typeof v === "object").map((v) => ({ id: uid(), label: cleanString(v.label, "Imported version").slice(0, 120), title: cleanString(v.title, "Untitled prompt").slice(0, 180), content: cleanString(v.content).slice(0, 200000), notes: cleanString(v.notes).slice(0, 20000), collection: cleanCollection(v.collection), tags: cleanTags(v.tags || []), createdAt: cleanString(v.createdAt), updatedAt: cleanString(v.updatedAt) })) : [],
+  }));
+  const seen = new Set(state.prompts.map((p) => JSON.stringify([p.title, p.content, Boolean(p.deletedAt)])));
+  const additions = imported.filter((p) => {
+    const key = JSON.stringify([p.title, p.content, Boolean(p.deletedAt)]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  if (!additions.length) { showToast("No new prompts. Your library is already up to date."); return; }
+  if (new TextEncoder().encode(JSON.stringify([...state.prompts, ...additions])).length > 7_500_000) { showToast("This import exceeds the library size limit. Import a smaller file."); return; }
+  if (!await confirmAction("Import prompts?", `Add ${additions.length} prompt${additions.length === 1 ? "" : "s"} to your library? Existing prompts will be kept.`, "Import prompts")) return;
+  state.prompts.push(...additions);
+  state.variables = Object.create(null);
+  state.selectedId = additions.find((p) => !p.deletedAt)?.id || state.selectedId;
+  state.mode = "library";
+  state.editing = false;
+  resetFilters();
+  scheduleSave();
+  showToast(`Added ${additions.length} prompts`);
+}
+
+function builderValue(element) {
+  return cleanString(element?.value).trim();
+}
+
+function formatMultilineBlock(value, fallback) {
+  const lines = value
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!lines.length) return fallback;
+  return lines.map((line) => (line.startsWith("-") ? line : `- ${line}`)).join("\n");
+}
+
+function promptTitleFromGoal(goal) {
+  const title = goal
+    .replace(/[{}[\]()]/g, "")
+    .split(/[.!?\n]/)[0]
+    .trim()
+    .slice(0, 70);
+  if (!title) return "Built prompt";
+  return title.charAt(0).toUpperCase() + title.slice(1);
+}
+
+function inferTagsFromDraft(draft) {
+  const lower = draft.toLowerCase();
+  const tags = [];
+  if (/\b(code|repo|refactor|test|bug|debug)\b/.test(lower)) tags.push("code");
+  if (/\b(debug|bug|root cause|symptom)\b/.test(lower)) tags.push("debugging");
+  if (/\b(product|feature|ux|flow|screen|interface)\b/.test(lower)) tags.push("product");
+  if (/\b(design|screen|interface|layout)\b/.test(lower)) tags.push("design");
+  if (/\b(write|draft|explain|summarize)\b/.test(lower)) tags.push("writing");
+  if (/\b(plan|steps|strategy)\b/.test(lower)) tags.push("planning");
+  return tags.length ? tags : ["prompting"];
+}
+
+function hasPromptSection(content, section) {
+  return new RegExp(`(^|\\n)\\s*${section}\\s*:`, "i").test(content);
+}
+
+function compactPromptText(value) {
+  return cleanString(value)
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function asSentence(value) {
+  const text = compactPromptText(value).replace(/\s+/g, " ").trim();
+  if (!text) return "";
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+function listBlock(items) {
+  return items.map((item) => `- ${item}`).join("\n");
+}
+
+function optimizerProfile(prompt) {
+  const content = cleanString(prompt?.content).toLowerCase();
+  const tags = cleanTags(prompt?.tags || []).join(" ");
+  const collection = cleanCollection(prompt?.collection).toLowerCase();
+  const haystack = `${content} ${tags} ${collection}`;
+
+  if (/\b(debug|bug|root cause|symptom|error|failing|regression)\b/.test(haystack)) {
+    return {
+      role: "You are a senior debugging partner.",
+      context: "Treat this as a debugging task in the current project or system.",
+      constraints: ["Find the root cause before proposing a patch.", "Name the failing path, state transition, and smallest regression test.", "Do not invent logs, files, or behavior that the user did not provide."],
+      returns: ["Most likely cause with evidence.", "Focused fix plan.", "Verification steps and regression test."],
+    };
+  }
+
+  if (/\b(code|repo|refactor|test|file|path|function|component|api|cli)\b/.test(haystack)) {
+    return {
+      role: "You are a senior software engineer.",
+      context: "Use the current repository, file paths, code snippets, and command output as source material.",
+      constraints: ["Prefer the smallest behavior-preserving change.", "Name assumptions, risks, and files that matter.", "Do not invent APIs, dependencies, or test results."],
+      returns: ["Recommendation first.", "Exact files, commands, or patches when useful.", "Test and verification plan."],
+    };
+  }
+
+  if (/\b(product|ux|design|screen|interface|flow|user|feature)\b/.test(haystack)) {
+    return {
+      role: "You are a blunt senior product designer.",
+      context: "Evaluate the screen, feature, user flow, and target user from the provided context.",
+      constraints: ["Rank issues by user damage, not personal taste.", "Prefer concrete interface changes over abstract advice.", "Call out assumptions when user behavior is unknown."],
+      returns: ["Top problems in priority order.", "Specific UI or workflow changes.", "Expected user impact and tradeoffs."],
+    };
+  }
+
+  if (/\b(write|draft|copy|email|summarize|explain|story|post|doc)\b/.test(haystack)) {
+    return {
+      role: "You are a precise editor and writing partner.",
+      context: "Use the audience, channel, source text, and desired outcome from the user.",
+      constraints: ["Keep the final text direct and useful.", "Preserve factual claims and mark uncertain assumptions.", "Avoid filler, hype, and generic phrasing."],
+      returns: ["Final draft.", "Short rationale for important choices.", "Optional tighter alternative when helpful."],
+    };
+  }
+
+  return {
+    role: "You are an expert assistant for the user's task.",
+    context: "Use the user-provided context, variables, files, and prior messages as source material.",
+    constraints: ["Be specific, concise, and actionable.", "State assumptions and risks when they affect the answer.", "Do not invent facts, sources, files, or outcomes."],
+    returns: ["Start with the answer or recommendation.", "Give exact next steps or artifacts when useful.", "End with a short verification or follow-up checklist."],
+  };
+}
+
+function optimizerBriefItems(prompt) {
+  const content = compactPromptText(prompt?.content);
+  if (!content) return ["needs prompt"];
+  const items = [];
+  if (!hasPromptSection(content, "Role")) items.push("role");
+  if (!hasPromptSection(content, "Goal")) items.push("goal");
+  if (!hasPromptSection(content, "Context")) items.push("context");
+  if (!hasPromptSection(content, "Constraints")) items.push("guardrails");
+  if (!hasPromptSection(content, "Return")) items.push("output");
+  if (!hasPromptSection(content, "Quality bar")) items.push("quality bar");
+  return items.length ? items : ["optimized"];
+}
+
+function renderOptimizerBrief(prompt) {
+  const items = optimizerBriefItems(prompt);
+  els.optimizerBrief.innerHTML = items
+    .map((item) => `<span class="optimizer-chip ${item === "optimized" ? "is-good" : ""}">${escapeHtml(item)}</span>`)
+    .join("");
+}
+
+function improvedPromptContent(prompt) {
+  const original = compactPromptText(prompt.content);
+  if (!original) return "";
+
+  const profile = optimizerProfile(prompt);
+  const variables = extractVariables(original);
+  const variableLine = variables.length
+    ? `Available variables: ${variables.map((name) => `{{${name}}}`).join(", ")}. Preserve these placeholders unless the user supplies values.`
+    : "If a missing input is required, ask one concise clarifying question; otherwise proceed with stated assumptions.";
+  const goal = hasPromptSection(original, "Goal") ? original : asSentence(original);
+
+  return [
+    `Role:\n${profile.role}`,
+    `Goal:\n${goal}`,
+    `Context:\n${listBlock([profile.context, variableLine])}`,
+    `Constraints:\n${listBlock(profile.constraints)}`,
+    `Return:\n${listBlock(profile.returns)}`,
+    "Quality bar:\n- Optimize for correctness, usefulness, and low ambiguity.\n- Separate known facts from assumptions.\n- Keep the answer skimmable and directly usable.",
+  ].join("\n\n");
+}
+
+function improveSelectedPrompt() {
+  const prompt = selectedPrompt();
+  if (!prompt) return;
+  if (optimizerBriefItems(prompt).includes("optimized")) { showToast("This prompt already has a complete structure."); return; }
+  const nextContent = improvedPromptContent(prompt);
+  if (!nextContent) {
+    showToast("Add a prompt first");
+    return;
+  }
+  if (compactPromptText(prompt.content) === compactPromptText(nextContent)) {
+    showToast("Prompt already improved");
+    return;
+  }
+
+  previewRewrite(nextContent, "Review refinement", "Before refinement", promptTitleFromGoal(prompt.content));
+}
+
+function previewRewrite(content, title, historyLabel, suggestedTitle) {
+  const prompt = selectedPrompt();
+  if (!prompt || prompt.deletedAt) return;
+  state.pendingReview = { id: prompt.id, original: prompt.content, content, historyLabel, suggestedTitle };
+  els.reviewHeading.textContent = title;
+  els.reviewPreview.textContent = content;
+  els.reviewDialog.showModal();
+}
+
+function applyRewrite() {
+  const pending = state.pendingReview;
+  const prompt = selectedPrompt();
+  if (!pending || prompt?.id !== pending.id || prompt.content !== pending.original) {
+    showToast("The prompt changed. Open a fresh preview.");
+    els.reviewDialog.close();
+    return;
+  }
+  savePromptVersion(pending.historyLabel, { quiet: true });
+  updatePrompt(prompt.id, {
+    content: pending.content,
+    title: /^untitled prompt$/i.test(prompt.title) ? pending.suggestedTitle || prompt.title : prompt.title,
+    tags: prompt.tags.length ? prompt.tags : inferTagsFromDraft(pending.content),
+  });
+  state.pendingReview = null;
+  state.editing = true;
+  state.variables = Object.create(null);
+  els.reviewDialog.close();
+  render();
+  scheduleSave();
+  showToast("Changes applied. Original kept in history.");
+}
+
+function buildPromptDraft() {
+  const goal = builderValue(els.builderGoal);
+  const context = builderValue(els.builderContext);
+  const constraints = builderValue(els.builderConstraints);
+  const output = builderValue(els.builderOutput);
+  const tone = builderValue(els.builderTone);
+  const variables = cleanVariableNames(els.builderVars.value);
+
+  if (!goal) {
+    showToast("Builder needs a goal");
+    return "";
+  }
+
+  const variableLine = variables.length ? `\n\nVariables available: ${variables.map((name) => `{{${name}}}`).join(", ")}.` : "";
+  const toneLine = tone ? `\n\nTone: ${tone}.` : "";
+  return [
+    `Goal: ${goal}`,
+    `Context:\n${context || "Use the available project context and ask no unnecessary setup questions."}`,
+    `Constraints:\n${formatMultilineBlock(constraints, "- Be specific.\n- Name assumptions and risks.\n- Do not invent facts.")}`,
+    `Return:\n${formatMultilineBlock(output, "- A concise, actionable answer.\n- Exact next steps or artifacts where useful.")}`,
+  ].join("\n\n") + variableLine + toneLine;
+}
+
+function applyBuilderDraft() {
+  const prompt = selectedPrompt();
+  if (!prompt) return;
+  const draft = buildPromptDraft();
+  if (!draft) return;
+  previewRewrite(draft, "Review builder draft", "Before builder draft", promptTitleFromGoal(builderValue(els.builderGoal)));
+}
+
+function clearBuilder() {
+  for (const element of [els.builderGoal, els.builderContext, els.builderConstraints, els.builderOutput, els.builderTone, els.builderVars]) {
+    element.value = "";
+  }
+}
+
+async function runSelectedTool() {
+  if (state.running) return;
+  if (!readyToUse()) return;
+  const prompt = selectedPrompt();
+  if (!prompt) return;
+  const body = renderedPrompt();
+  if (!body.trim()) {
+    showToast("Prompt is empty");
+    return;
+  }
+  const tool = state.runTool;
+  const cwd = state.cwd;
+  if (!await confirmAction(`Run with ${tool === "codex-exec" ? "Codex" : "Claude"}?`, `This sends your prompt to your local CLI account and may use paid provider credits. The CLI will run in:\n${cwd || state.meta.defaultCwd}`, "Run prompt")) return;
+  if (state.running) return;
+  state.running = true;
+  state.runResults.set(prompt.id, "Running...");
+  els.runBtn.disabled = true;
+  els.runOutput.hidden = false;
+  els.runOutput.textContent = "Running...";
+  try {
+    const response = await fetch("/api/run", {
+      method: "POST",
+      headers: requestHeaders(),
+      body: JSON.stringify({ tool, prompt: body, cwd }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Run failed");
+    const header = [
+      `exit ${result.exitCode}`,
+      `${Math.round((result.durationMs || 0) / 1000)}s`,
+      result.timedOut ? "timed out" : "",
+      result.truncated ? "output limit reached" : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    els.runOutput.textContent = [
+      header,
+      result.stdout ? `\nSTDOUT\n${result.stdout}` : "",
+      result.stderr ? `\nSTDERR\n${result.stderr}` : "",
+      result.error ? `\nERROR\n${result.error}` : "",
+    ].join("\n");
+    state.runResults.set(prompt.id, els.runOutput.textContent);
+    if (result.exitCode === 0) markPromptUsed(prompt.id);
+  } catch (error) {
+    els.runOutput.textContent = error instanceof Error ? error.message : "Run failed";
+    state.runResults.set(prompt.id, els.runOutput.textContent);
+  } finally {
+    state.running = false;
+    const current = selectedPrompt();
+    els.runOutput.hidden = !current || !state.runResults.has(current.id);
+    els.runOutput.textContent = current ? state.runResults.get(current.id) || "" : "";
+    els.runBtn.disabled = !(state.runTool === "codex-exec" ? state.meta.tools?.codexExec : state.meta.tools?.claudePrint);
+  }
+}
+
+els.editToggleBtn.addEventListener("click", () => setEditing(true));
+els.useModeBtn.addEventListener("click", () => setEditing(false));
+$(".view-tabs").addEventListener("keydown", (event) => {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const edit = event.key === "End" || event.key === "ArrowRight";
+  setEditing(edit);
+  (edit ? els.editToggleBtn : els.useModeBtn).focus();
+});
+els.backToLibraryBtn.addEventListener("click", () => document.body.classList.remove("mobile-detail"));
+$("#mobileFiltersBtn").addEventListener("click", (event) => {
+  const open = $(".tag-panel").classList.toggle("mobile-filters-open");
+  event.currentTarget.setAttribute("aria-expanded", String(open));
+});
+els.emptyNewBtn.addEventListener("click", createPrompt);
+els.settingsBtn.addEventListener("click", () => {
+  els.settingsLibraryCount.textContent = `${state.prompts.filter((p) => !p.deletedAt).length} prompts, including history. Trash is included in exports.`;
+  els.settingsTools.textContent = [state.meta.tools?.codexExec ? "Codex available" : "Codex not found", state.meta.tools?.claudePrint ? "Claude available" : "Claude not found"].join(" / ");
+  els.settingsDialog.showModal();
+});
+els.settingsCloseBtn.addEventListener("click", () => els.settingsDialog.close());
+$("#quickLaunchBtn").addEventListener("click", openLauncher);
+$("#launcherCloseBtn").addEventListener("click", closeLauncher);
+$("#launcherLibraryBtn").addEventListener("click", () => {
+  if (state.launcherId) localStorage.setItem("promptKeeper.selectedId", state.launcherId);
+  if (LAUNCHER_MODE && window.webkit?.messageHandlers?.promptKeeper) nativeMessage({ type: "openLibrary", promptId: state.launcherId });
+  else if (LAUNCHER_MODE) location.href = "/";
+  else { $("#launcherDialog").close(); if (state.launcherId) { state.selectedId = state.launcherId; state.editing = false; render(); showMobileDetail(); } }
+});
+$("#launcherSearch").addEventListener("input", () => { state.launcherIndex = 0; renderLauncherResults(); });
+$("#launcherSearch").addEventListener("keydown", event => {
+  const matches = launcherMatches();
+  if (["ArrowDown", "ArrowUp"].includes(event.key)) {
+    event.preventDefault(); state.launcherIndex = Math.max(0, Math.min(matches.length - 1, state.launcherIndex + (event.key === "ArrowDown" ? 1 : -1)));
+    renderLauncherResults(); $(`#launcher-result-${state.launcherIndex}`)?.scrollIntoView({ block: "nearest" });
+  }
+  if (event.key === "Enter" && matches[state.launcherIndex]) { event.preventDefault(); selectLauncherPrompt(matches[state.launcherIndex].id); }
+});
+$("#launcherResults").addEventListener("click", event => { const result = event.target.closest("[data-launcher-id]"); if (result) selectLauncherPrompt(result.dataset.launcherId); });
+$("#launcherBackBtn").addEventListener("click", () => { state.launcherId = ""; $("#launcherSearchView").hidden = false; $("#launcherPromptView").hidden = true; renderLauncherResults(); $("#launcherSearch").focus(); });
+$("#launcherVariables").addEventListener("input", event => { if (event.target.dataset.launcherVar) { state.launcherValues[event.target.dataset.launcherVar] = event.target.value; updateLauncherPreview(); } });
+$("#launcherCopyBtn").addEventListener("click", copyLauncherPrompt);
+$("#launcherDialog").addEventListener("cancel", event => { if (LAUNCHER_MODE) { event.preventDefault(); closeLauncher(); } });
+$("#launcherDialog").addEventListener("keydown", event => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); void copyLauncherPrompt(); } });
+window.addEventListener("promptKeeperLauncherShown", () => {
+  if (!state.loaded) return;
+  if (!$("#launcherDialog").open) openLauncher();
+  else { $("#launcherBackBtn").click(); void refreshLauncher(); }
+});
+window.addEventListener("focus", () => { if ($("#launcherDialog").open) { if (!state.launcherId) $("#launcherSearch").focus(); void refreshLauncher(); } });
+window.addEventListener("promptKeeperLibraryShown", async event => {
+  if (state.saveRevision !== state.savedRevision || state.saveInFlight || $("dialog[open]")) return;
+  await refreshLauncher({ force: true });
+  const id = event.detail?.promptId;
+  if (state.prompts.some(prompt => prompt.id === id && !prompt.deletedAt)) { state.selectedId = id; state.editing = false; resetFilters(); showMobileDetail(); }
+  else render();
+});
+$("#openBackupsBtn").addEventListener("click", () => void openBackups());
+$("#backupsCloseBtn").addEventListener("click", () => { if (!state.backupBusy) $("#backupsDialog").close(); });
+$("#refreshBackupsBtn").addEventListener("click", () => void openBackups());
+$("#backupReviewBackBtn").addEventListener("click", () => { if (!state.backupBusy) void openBackups(); });
+$("#backupsDialog").addEventListener("cancel", event => { if (state.backupBusy) event.preventDefault(); });
+$("#backupsList").addEventListener("click", event => { const button = event.target.closest("[data-review-backup]"); if (button) void reviewBackup(button.dataset.reviewBackup); });
+$("#restoreBackupBtn").addEventListener("click", restoreBackup);
+$("#backupNowBtn").addEventListener("click", async () => {
+  if (state.backupBusy) return;
+  if (state.saveRevision !== state.savedRevision || state.saveInFlight) { $("#backupsStatus").textContent = "Finish saving your changes before backing up."; return; }
+  state.backupBusy = true; $("#backupNowBtn").disabled = true;
+  try {
+    const response = await fetch("/api/backups", { method: "POST", headers: requestHeaders({ "If-Match": state.backupRevision }), body: "{}" });
+    const payload = await response.json(); if (!response.ok) throw new Error(payload.error || "Backup failed.");
+    state.backupBusy = false; await openBackups(); showToast("Backup saved");
+  } catch (error) { $("#backupsStatus").textContent = error.message; }
+  finally { state.backupBusy = false; $("#backupNowBtn").disabled = false; }
+});
+els.confirmCancelBtn.addEventListener("click", () => els.confirmDialog.close("cancel"));
+els.confirmAcceptBtn.addEventListener("click", () => els.confirmDialog.close("accept"));
+els.reviewCancelBtn.addEventListener("click", () => els.reviewDialog.close());
+els.reviewDialog.addEventListener("close", () => { state.pendingReview = null; });
+els.reviewApplyBtn.addEventListener("click", applyRewrite);
+els.downloadDraftBtn.addEventListener("click", () => downloadStore(state.recoveryDraft?.prompts || state.prompts));
+els.recoverDraftBtn.addEventListener("click", async () => {
+  const draft = state.recoveryDraft;
+  if (!draft || state.saveInFlight) return;
+  try {
+    const response = await fetch("/api/state");
+    if (!response.ok) throw new Error("Could not load the latest library.");
+    const latest = await response.json();
+    const merged = mergePrompts(draft.basePrompts, draft.prompts, latest.store.prompts);
+    const copies = merged.conflicts.map((p) => ({ ...p, id: uid(), title: `${p.title.slice(0, 168)} (recovered)`, deletedAt: "", updatedAt: nowIso() }));
+    state.prompts = [...copies, ...merged.prompts];
+    state.basePrompts = structuredClone(latest.store.prompts);
+    state.serverRevision = latest.revision;
+    state.meta = latest.meta;
+    state.selectedId = copies[0]?.id || draft.selectedId || state.selectedId;
+    state.recoveryDraft = null;
+    state.saveBlocked = false;
+    els.recoveryBanner.hidden = true;
+    state.mode = "library";
+    state.editing = false;
+    resetFilters();
+    scheduleSave();
+    if (draft.key && draft.key !== DRAFT_KEY) localStorage.removeItem(draft.key);
+    showToast(copies.length ? "Both versions kept. Recovered copies added." : "Draft restored");
+  } catch (error) { showToast(error.message); }
+});
+els.reloadStoreBtn.addEventListener("click", async () => {
+  if (state.saveInFlight) { showToast("Wait for the current save to finish."); return; }
+  if (state.saveRevision !== state.savedRevision && !await confirmAction("Load the latest library?", "Your unsaved edits will remain available as a recovery draft on this device.", "Load latest")) return;
+  clearTimeout(state.saveTimer);
+  state.saveBlocked = false;
+  state.saveRevision = 0;
+  state.savedRevision = 0;
+  state.recoveryDraft = null;
+  els.recoveryBanner.hidden = true;
+  await loadStore().catch((error) => showRecovery(error.message));
+});
+document.addEventListener("click", (event) => { if (!els.promptMenu.contains(event.target)) els.promptMenu.open = false; });
+els.restorePromptBtn.addEventListener("click", restoreDeletedPrompt);
+els.captureForm.addEventListener("submit", capturePrompt);
+els.captureCancelBtn.addEventListener("click", () => els.captureDialog.close());
+
+els.retrySaveBtn.addEventListener("click", () => state.loaded ? void saveStore() : void loadStore().catch(showLoadError));
+els.resetFiltersBtn.addEventListener("click", resetFilters);
+els.focusBtn.addEventListener("click", () => setFocusMode(!state.focusMode));
+els.promptList.addEventListener("click", (event) => {
+  const action = event.target.closest("[data-empty-action]")?.dataset.emptyAction;
+  if (action === "reset") resetFilters();
+  if (action === "new") createPrompt();
+  if (action === "more") { state.listLimit += 60; renderList(); hydrateIcons(); }
+});
+window.addEventListener("beforeunload", (event) => {
+  if (state.saveRevision === state.savedRevision) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
+
+els.searchInput.addEventListener("input", () => {
+  state.editing = false;
+  state.listLimit = 60;
+  state.search = els.searchInput.value;
+  renderFilters();
+  renderList();
+  renderDetail();
+  hydrateIcons();
+});
+
+els.sortSelect.addEventListener("change", () => {
+  state.sort = els.sortSelect.value;
+  localStorage.setItem("promptKeeper.sort", state.sort);
+  renderList();
+  hydrateIcons();
+});
+
+els.newPromptBtn.addEventListener("click", createPrompt);
+els.foundryToggleBtn.addEventListener("click", () => {
+  state.mode = state.mode === "foundry" ? "library" : "foundry";
+  state.editing = false;
+  resetFilters();
+  if (state.mode === "foundry" && !selectedSuggestion()) {
+    state.selectedSuggestionId = filterSuggestions()[0]?.id || state.suggestions[0]?.id || "";
+  }
+  localStorage.setItem("promptKeeper.mode", state.mode);
+  localStorage.setItem("promptKeeper.selectedSuggestionId", state.selectedSuggestionId);
+  render();
+});
+els.duplicateBtn.addEventListener("click", duplicatePrompt);
+els.deleteBtn.addEventListener("click", deletePrompt);
+els.addSuggestionBtn.addEventListener("click", () => importSuggestion());
+els.copySuggestionBtn.addEventListener("click", () => {
+  const suggestion = selectedSuggestion();
+  if (suggestion) copyText(suggestion.content, "Suggestion");
+});
+
+els.favoriteBtn.addEventListener("click", () => {
+  const prompt = selectedPrompt();
+  if (!prompt) return;
+  updatePrompt(prompt.id, { favorite: !prompt.favorite });
+  render();
+  scheduleSave();
+});
+
+els.titleInput.addEventListener("input", () => {
+  const prompt = selectedPrompt();
+  if (!prompt) return;
+  updatePrompt(prompt.id, { title: els.titleInput.value });
+  els.useTitle.textContent = els.titleInput.value.trim() || "Untitled prompt";
+  renderPromptBrief(selectedPrompt());
+  renderList();
+  scheduleSave();
+});
+
+els.collectionInput.addEventListener("input", () => {
+  const prompt = selectedPrompt();
+  if (!prompt) return;
+  updatePrompt(prompt.id, { collection: els.collectionInput.value });
+  renderPromptBrief(selectedPrompt());
+  renderFilters();
+  renderList();
+  scheduleSave();
+});
+
+els.addTagBtn.addEventListener("click", () => {
+  addTagsToSelected(els.tagInput.value);
+  els.tagInput.focus();
+});
+
+els.tagInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === ",") {
+    event.preventDefault();
+    addTagsToSelected(els.tagInput.value);
+  } else if (event.key === "Backspace" && !els.tagInput.value) {
+    const prompt = selectedPrompt();
+    const lastTag = prompt?.tags?.at(-1);
+    if (lastTag) removeTagFromSelected(lastTag);
+  }
+});
+
+els.tagInput.addEventListener("input", () => {
+  if (!els.tagInput.value.includes(",")) return;
+  addTagsToSelected(els.tagInput.value);
+});
+
+els.tagEditorList.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-remove-tag]");
+  if (!button) return;
+  removeTagFromSelected(button.dataset.removeTag);
+});
+
+els.tagSuggestions.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-add-tag]");
+  if (!button) return;
+  addTagsToSelected(button.dataset.addTag);
+  els.tagInput.focus();
+});
+
+els.contentInput.addEventListener("input", () => {
+  const prompt = selectedPrompt();
+  if (!prompt) return;
+  updatePrompt(prompt.id, { content: els.contentInput.value });
+  const updated = selectedPrompt();
+  renderPromptBrief(updated);
+  renderOptimizerBrief(updated);
+  renderVariables(updated);
+  els.renderedPrompt.textContent = renderedPrompt();
+  els.commandPreview.textContent = heredocCommand(state.runTool);
+  refreshUsePreview();
+  renderList();
+  hydrateIcons();
+  scheduleSave();
+});
+
+els.notesInput.addEventListener("input", () => {
+  const prompt = selectedPrompt();
+  if (!prompt) return;
+  updatePrompt(prompt.id, { notes: els.notesInput.value });
+  renderPromptBrief(selectedPrompt());
+  scheduleSave();
+});
+
+els.builderDraftBtn.addEventListener("click", applyBuilderDraft);
+els.builderClearBtn.addEventListener("click", clearBuilder);
+els.improvePromptBtn.addEventListener("click", improveSelectedPrompt);
+
+els.saveVersionBtn.addEventListener("click", () => savePromptVersion());
+
+els.versionList.addEventListener("click", (event) => {
+  if (event.target.closest("[data-more-versions]")) { state.historyLimit += 10; renderVersions(selectedPrompt()); hydrateIcons(); return; }
+  const button = event.target.closest("[data-compare-version-id]");
+  if (!button) return;
+  openRevisionComparison(button.dataset.compareVersionId);
+});
+
+els.compareCloseBtn.addEventListener("click", () => els.compareDialog.close());
+els.compareCancelBtn.addEventListener("click", () => els.compareDialog.close());
+els.compareDialog.addEventListener("close", () => { state.comparison = null; });
+els.compareRestoreBtn.addEventListener("click", restoreComparedRevision);
+els.compareVersionSelect.addEventListener("change", () => {
+  if (!state.comparison) return;
+  state.comparison.versionId = els.compareVersionSelect.value;
+  els.compareNotice.hidden = true;
+  renderComparison();
+});
+els.compareUnchanged.addEventListener("change", renderComparison);
+
+els.variableFields.addEventListener("input", (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement) || !target.dataset.var) return;
+  state.variables[target.dataset.var] = target.value;
+  els.renderedPrompt.textContent = renderedPrompt();
+  els.commandPreview.textContent = heredocCommand(state.runTool);
+  refreshUsePreview();
+});
+
+els.clearVarsBtn.addEventListener("click", () => {
+  state.variables = Object.create(null);
+  renderDetail();
+  hydrateIcons();
+});
+
+els.copyPromptBtn.addEventListener("click", async () => {
+  if (!readyToUse()) return;
+  const prompt = selectedPrompt();
+  const copied = await copyText(renderedPrompt(), "Prompt");
+  if (copied && prompt) { markPromptUsed(prompt.id); showCopyFeedback(prompt.id); }
+});
+els.copyCodexBtn.addEventListener("click", async () => {
+  if (!readyToUse()) return;
+  const prompt = selectedPrompt();
+  if (await copyText(heredocCommand("codex-exec"), "Codex command") && prompt) markPromptUsed(prompt.id);
+});
+els.copyClaudeBtn.addEventListener("click", async () => {
+  if (!readyToUse()) return;
+  const prompt = selectedPrompt();
+  if (await copyText(heredocCommand("claude-print"), "Claude command") && prompt) markPromptUsed(prompt.id);
+});
+
+els.codexModeBtn.addEventListener("click", () => {
+  state.runTool = "codex-exec";
+  renderDetail();
+  hydrateIcons();
+});
+
+els.claudeModeBtn.addEventListener("click", () => {
+  state.runTool = "claude-print";
+  renderDetail();
+  hydrateIcons();
+});
+
+els.cwdInput.addEventListener("input", () => {
+  state.cwd = els.cwdInput.value;
+  localStorage.setItem("promptKeeper.cwd", state.cwd);
+  els.commandPreview.textContent = heredocCommand(state.runTool);
+});
+
+els.runBtn.addEventListener("click", runSelectedTool);
+els.exportBtn.addEventListener("click", exportStore);
+els.importBtn.addEventListener("click", () => { els.settingsDialog.close(); els.importFile.click(); });
+els.importFile.addEventListener("change", () => {
+  const file = els.importFile.files?.[0];
+  if (file) importStore(file).catch(() => showToast("Import failed"));
+  els.importFile.value = "";
+});
+
+els.clearTagsBtn.addEventListener("click", () => {
+  state.selectedTags.clear();
+  render();
+});
+
+els.clearCollectionBtn.addEventListener("click", () => {
+  state.selectedCollection = "";
+  localStorage.removeItem("promptKeeper.selectedCollection");
+  render();
+});
+
+els.viewFilters.addEventListener("click", (event) => {
+  state.listLimit = 60;
+  const button = event.target.closest("[data-view]");
+  if (!button) return;
+  state.search = "";
+  els.searchInput.value = "";
+  state.selectedTags.clear();
+  state.selectedCollection = "";
+  state.editing = false;
+  localStorage.removeItem("promptKeeper.selectedCollection");
+  if (button.dataset.view === "foundry") {
+    state.mode = "foundry";
+    if (!selectedSuggestion()) state.selectedSuggestionId = filterSuggestions()[0]?.id || state.suggestions[0]?.id || "";
+  } else {
+    state.mode = "library";
+    state.view = button.dataset.view;
+    state.selectedId = filterPrompts()[0]?.id || "";
+    state.variables = Object.create(null);
+    state.editing = false;
+    setFocusMode(false);
+  }
+  localStorage.setItem("promptKeeper.mode", state.mode);
+  document.body.classList.remove("mobile-detail");
+  render();
+});
+
+els.collectionFilters.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-collection]");
+  if (!button) return;
+  state.editing = false;
+  const collection = button.dataset.collection;
+  state.selectedCollection = state.selectedCollection === collection ? "" : collection;
+  if (state.selectedCollection) localStorage.setItem("promptKeeper.selectedCollection", state.selectedCollection);
+  else localStorage.removeItem("promptKeeper.selectedCollection");
+  render();
+});
+
+els.tagFilters.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-tag]");
+  if (!button) return;
+  state.editing = false;
+  const tag = button.dataset.tag;
+  if (state.selectedTags.has(tag)) state.selectedTags.delete(tag);
+  else state.selectedTags.add(tag);
+  render();
+});
+
+els.promptList.addEventListener("click", (event) => {
+  const copyPromptButton = event.target.closest("[data-copy-prompt-id]");
+  if (copyPromptButton) {
+    copyPromptById(copyPromptButton.dataset.copyPromptId).catch((error) => showToast(error.message));
+    return;
+  }
+
+  const importButton = event.target.closest("[data-import-suggestion-id]");
+  if (importButton) {
+    importSuggestion(importButton.dataset.importSuggestionId);
+    return;
+  }
+
+  const suggestionCard = event.target.closest("[data-suggestion-id]");
+  if (suggestionCard) {
+    state.mode = "foundry";
+    state.selectedSuggestionId = suggestionCard.dataset.suggestionId;
+    localStorage.setItem("promptKeeper.mode", state.mode);
+    localStorage.setItem("promptKeeper.selectedSuggestionId", state.selectedSuggestionId);
+    render();
+    showMobileDetail();
+    return;
+  }
+
+  const card = event.target.closest("[data-prompt-id]");
+  if (!card) return;
+  state.mode = "library";
+  state.selectedId = card.dataset.promptId;
+  els.promptMenu.open = false;
+  els.runOutput.hidden = true;
+  state.editing = false;
+  setFocusMode(false);
+  state.variables = Object.create(null);
+  localStorage.setItem("promptKeeper.mode", state.mode);
+  localStorage.setItem("promptKeeper.selectedId", state.selectedId);
+  render();
+  showMobileDetail();
+});
+
+els.promptList.addEventListener("keydown", (event) => {
+  if (event.target.closest("button")) return;
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const card = event.target.closest("[data-prompt-id], [data-suggestion-id]");
+  if (!card) return;
+  event.preventDefault();
+  card.click();
+});
+
+window.addEventListener("keydown", (event) => {
+  if ($("dialog[open]")) {
+    if ((event.metaKey || event.ctrlKey) && ["k", "s", "n", "enter"].includes(event.key.toLowerCase())) event.preventDefault();
+    return;
+  }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    setFocusMode(false);
+    openLauncher();
+  }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    void saveStore();
+  }
+  if (event.key === "Escape" && state.focusMode) setFocusMode(false);
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
+    event.preventDefault();
+    createPrompt();
+  }
+  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+    event.preventDefault();
+    if (!els.captureDialog.open && !state.editing) els.copyPromptBtn.click();
+  }
+});
+
+function showLoadError(error) {
+  setSaveState("Load failed");
+  els.retrySaveBtn.hidden = false;
+  els.newPromptBtn.disabled = true;
+  $("#quickLaunchBtn").disabled = true;
+  showRecovery("Couldn't open the library. Your saved prompts have not been changed. Retry, or open Settings > Backups to recover.");
+  showToast(error.message);
+  if (LAUNCHER_MODE) {
+    $("#launcherStatus").textContent = "Could not open the library. Open library to recover from Backups.";
+    $("#launcherSearch").disabled = true;
+    if (!$("#launcherDialog").open) $("#launcherDialog").showModal();
+  }
+}
+loadStore().then(() => { if (LAUNCHER_MODE) openLauncher(); }).catch(showLoadError);

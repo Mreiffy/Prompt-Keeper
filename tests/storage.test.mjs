@@ -1,0 +1,185 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { gzipSync, gunzipSync } from "node:zlib";
+import { DatabaseSync } from "node:sqlite";
+import { LibraryStorage } from "../storage.mjs";
+import { fixtures, mutationHeaders, startTestServer } from "./helpers.mjs";
+
+const clone = value => structuredClone(value);
+const version = (id, content = "original") => ({ id, label: id, createdAt: "2025-01-02T03:04:05.000Z", updatedAt: "2025-02-03T04:05:06.000Z", title: "Historic", content, collection: "Research", tags: ["old"], notes: "note" });
+const options = clock => ({ normalize: clone, starter: () => ({ version: 2, prompts: [] }), ...(clock ? { clock } : {}) });
+
+async function storeTest(t, clock) {
+  const dir = await mkdtemp(path.join(tmpdir(), "prompt-storage-"));
+  const storage = new LibraryStorage(dir, options(clock));
+  t.after(async () => { storage.close(); await rm(dir, { recursive: true, force: true }); });
+  return { dir, storage };
+}
+
+async function serverTest(t) {
+  const server = await startTestServer({ tools: false });
+  t.after(() => server.stop());
+  return server;
+}
+
+async function request(server, route, init) {
+  const response = await fetch(`${server.base}${route}`, init);
+  const body = response.headers.get("content-type")?.includes("application/json") ? await response.json() : await response.text();
+  return { response, body };
+}
+
+test("legacy migration preserves bytes and dates, reopens, and keeps revisions immutable", async t => {
+  const { dir, storage } = await storeTest(t);
+  const prompt = { ...clone(fixtures[0]), lastUsedAt: "2025-12-01T12:00:00.000Z", deletedAt: "2026-03-01T00:00:00.000Z", versions: [version("v1"), version("v2")] };
+  const legacy = `  ${JSON.stringify({ version: 2, prompts: [prompt] }, null, 2)}\n`;
+  await writeFile(path.join(dir, "prompts.json"), legacy);
+  const initial = storage.read();
+  assert.deepEqual(initial.store.prompts, [prompt]);
+  assert.equal(await readFile(path.join(dir, "prompts.json"), "utf8"), legacy);
+  assert.equal((await stat(storage.file)).mode & 0o777, 0o600);
+  assert.equal(storage.listBackups().filter(b => b.reason === "migration").length, 1);
+  const changed = clone(initial.store);
+  changed.prompts[0].versions[0].content = "attempted overwrite";
+  changed.prompts[0].title = "Updated";
+  const saved = storage.write(changed, initial.revision);
+  assert.equal(saved.store.prompts[0].versions[0].content, "original");
+  storage.close();
+  assert.deepEqual(storage.read(), saved);
+});
+
+test("stale revision is rejected atomically inside the transaction", async t => {
+  const { storage } = await storeTest(t);
+  const initial = storage.read();
+  const saved = storage.write({ version: 2, prompts: [{ ...clone(fixtures[0]), versions: [version("saved")] }] }, initial.revision);
+  assert.throws(() => storage.write({ version: 2, prompts: [{ ...clone(fixtures[1]), versions: [version("stale")] }] }, initial.revision), { status: 409 });
+  assert.deepEqual(storage.read(), saved);
+  assert.equal(storage.db.prepare("SELECT count(*) AS count FROM revisions WHERE id='stale'").get().count, 0);
+});
+
+test("a missing migrated database never silently reloads stale legacy JSON", async t => {
+  const { storage, dir } = await storeTest(t);
+  await writeFile(path.join(dir, "prompts.json"), JSON.stringify({ version: 2, prompts: [clone(fixtures[0])] }));
+  const original = storage.read();
+  const updated = clone(original.store); updated.prompts[0].title = "Newer than the legacy file";
+  const saved = storage.write(updated, original.revision);
+  const backup = storage.createBackup("manual");
+  storage.close(); await rename(storage.file, path.join(dir, "missing-original.sqlite"));
+  assert.throws(() => storage.read(), /database is missing/);
+  assert.deepEqual(storage.recover(storage.readBackup(backup.id).store).store, saved.store);
+});
+
+test("daily backups use UTC days and manual snapshots have verified metadata", async t => {
+  let now = new Date("2026-07-03T23:59:59.000Z");
+  const { storage } = await storeTest(t, () => now);
+  const initial = storage.read();
+  storage.write({ version: 2, prompts: [{ ...clone(fixtures[0]), versions: [version("v1")] }] }, initial.revision);
+  storage.dailyBackup(); storage.dailyBackup();
+  now = new Date("2026-07-04T00:00:00.000Z");
+  storage.dailyBackup();
+  const manual = storage.createBackup("manual");
+  assert.equal(storage.listBackups().filter(b => b.reason === "daily").length, 2);
+  assert.equal(manual.createdAt, now.toISOString());
+  assert.equal(manual.promptCount, 1);
+  assert.equal(manual.revisionCount, 1);
+  assert.match(manual.checksum, /^[a-f0-9]{64}$/);
+  assert.deepEqual(storage.readBackup(manual.id).store, storage.read().store);
+});
+
+test("backups reject tampering and traversal", async t => {
+  const { storage } = await storeTest(t);
+  const backup = storage.createBackup("manual");
+  assert.throws(() => storage.readBackup("../library.sqlite"));
+  const file = path.join(storage.backups, backup.id);
+  const envelope = JSON.parse(gunzipSync(await readFile(file)));
+  envelope.store.prompts.push(clone(fixtures[0]));
+  await writeFile(file, gzipSync(JSON.stringify(envelope)));
+  assert.throws(() => storage.readBackup(backup.id), /verified/);
+});
+
+test("backup preview, authorization and restore preserve current-only prompts and history", async t => {
+  const server = await serverTest(t);
+  let state = await server.state();
+  const original = state.store.prompts[0];
+  let result = await request(server, "/api/backups", { method: "POST", headers: mutationHeaders(state), body: "{}" });
+  assert.equal(result.response.status, 201);
+  const backup = result.body.backup;
+  assert.equal(backup.reason, "manual");
+  assert.equal(backup.promptCount, 2);
+  const newPrompt = { ...clone(fixtures[0]), id: "current-only", versions: [version("current-history")] };
+  result = await request(server, "/api/state", { method: "PUT", headers: mutationHeaders(state), body: JSON.stringify({ changes: [{ ...original, title: "Changed", versions: [version("new-history")] }, newPrompt] }) });
+  assert.equal(result.response.status, 200);
+  state = { ...result.body, meta: state.meta };
+  const route = `/api/backups/${encodeURIComponent(backup.id)}`;
+  const preview = await request(server, route);
+  assert.equal(preview.response.status, 200);
+  assert.equal(preview.body.recovering, false);
+  assert.equal(preview.body.libraryRevision, state.revision);
+  assert.deepEqual(Object.fromEntries(preview.body.prompts.map(p => [p.id, p.status])), { one: "change", two: "unchanged", "current-only": "trash" });
+  assert.equal(preview.body.backup.promptCount, 2);
+  assert.equal((await request(server, `${route}/restore`, { method: "POST", headers: mutationHeaders(state, { "If-Match": '"stale"' }), body: "{}" })).response.status, 409);
+  assert.equal((await request(server, `${route}/restore`, { method: "POST", headers: { "Content-Type": "application/json", "If-Match": state.revision }, body: "{}" })).response.status, 403);
+  assert.equal((await request(server, `${route}/restore`, { method: "POST", headers: mutationHeaders(state, { Origin: "https://example.com" }), body: "{}" })).response.status, 403);
+  result = await request(server, `${route}/restore`, { method: "POST", headers: mutationHeaders(state), body: "{}" });
+  assert.equal(result.response.status, 200);
+  assert.equal(result.body.store.prompts.find(p => p.id === "one").title, original.title);
+  assert.ok(result.body.store.prompts.find(p => p.id === "one").versions.some(v => v.id === "new-history"));
+  const preserved = result.body.store.prompts.find(p => p.id === "current-only");
+  assert.ok(preserved.deletedAt);
+  assert.ok(preserved.versions.some(v => v.id === "current-history"));
+  const list = (await request(server, "/api/backups")).body;
+  assert.ok(list.backups.some(b => b.reason === "before-restore" && b.promptCount === 3));
+  assert.equal(list.libraryRevision, result.body.revision);
+  assert.equal(list.sessionToken, state.meta.sessionToken);
+  assert.equal((await request(server, "/api/backups/%2e%2e%2Flibrary.sqlite")).response.status, 422);
+});
+
+test("corrupt records can be recovered via backup while preserving the damaged database", async t => {
+  const server = await serverTest(t);
+  const state = await server.state();
+  const made = await request(server, "/api/backups", { method: "POST", headers: mutationHeaders(state), body: "{}" });
+  const db = new DatabaseSync(path.join(server.data, "library.sqlite"));
+  db.prepare("UPDATE prompts SET payload=? WHERE id=?").run("{broken", "one");
+  db.close();
+  const list = (await request(server, "/api/backups")).body;
+  assert.equal(list.libraryRevision, "unavailable");
+  const route = `/api/backups/${encodeURIComponent(made.body.backup.id)}`;
+  const preview = (await request(server, route)).body;
+  assert.equal(preview.recovering, true);
+  assert.equal(preview.libraryRevision, "unavailable");
+  const restored = await request(server, `${route}/restore`, { method: "POST", headers: mutationHeaders(state, { "If-Match": "unavailable" }), body: "{}" });
+  assert.equal(restored.response.status, 200);
+  assert.deepEqual(restored.body.store, state.store);
+  const quarantine = (await readdir(server.data)).find(name => name.startsWith("recovery-original-"));
+  assert.ok(quarantine);
+  const damaged = new DatabaseSync(path.join(server.data, quarantine, "library.sqlite"), { readOnly: true });
+  try { assert.equal(damaged.prepare("SELECT payload FROM prompts WHERE id='one'").get().payload, "{broken"); } finally { damaged.close(); }
+});
+
+test("large accumulated history survives small delta saves", async t => {
+  const server = await serverTest(t);
+  let state = await server.state();
+  const ids = [];
+  for (let batch = 0; batch < 5; batch++) {
+    const versions = Array.from({ length: 10 }, (_, i) => {
+      const id = `large-${batch}-${i}`; ids.push(id);
+      return version(id, String(batch * 10 + i).padStart(2, "0") + "x".repeat(180_000));
+    });
+    const body = JSON.stringify({ changes: [{ ...state.store.prompts[0], versions }] });
+    assert.ok(Buffer.byteLength(body) < 8_000_000);
+    const result = await request(server, "/api/state", { method: "PUT", headers: mutationHeaders(state), body });
+    assert.equal(result.response.status, 200);
+    state = { ...result.body, meta: state.meta };
+  }
+  assert.ok(Buffer.byteLength(JSON.stringify(state.store)) > 8_000_000);
+  const small = JSON.stringify({ changes: [{ ...state.store.prompts[0], favorite: true, versions: [] }] });
+  assert.ok(Buffer.byteLength(small) < 8_000_000);
+  const result = await request(server, "/api/state", { method: "PUT", headers: mutationHeaders(state), body: small });
+  assert.equal(result.response.status, 200);
+  const saved = result.body.store.prompts.find(p => p.id === "one");
+  assert.equal(saved.favorite, true);
+  assert.deepEqual(new Set(saved.versions.map(v => v.id)), new Set(ids));
+  assert.equal(saved.versions.length, 50);
+});
