@@ -34,7 +34,10 @@ test("the browser extension inserts a filled prompt into the selected draft with
     const opened = context.waitForEvent("page");
     await worker.evaluate(async url => { const [tab] = await chrome.tabs.query({ url }); await openPicker(tab); }, page.url());
     const picker = await opened;
-    await picker.waitForURL(/launcher=1/);
+    await picker.waitForURL(url => url.protocol !== "about:", { waitUntil: "commit", timeout: 15000 });
+    const destination = new URL(picker.url());
+    assert.equal(destination.origin, server.base, `Extension opened ${destination.pathname}${destination.hash}`);
+    assert.equal(destination.searchParams.get("launcher"), "1");
     await picker.locator('[data-launcher-id="one"]').click();
     await picker.fill('[data-launcher-var="company"]', "Acme"); await picker.fill('[data-launcher-var="audience"]', "students");
     const closed = picker.waitForEvent("close", { timeout: 12000 });
