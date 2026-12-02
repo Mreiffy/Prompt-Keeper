@@ -7,6 +7,16 @@ if [[ $# -ne 1 ]]; then
 fi
 script_dir=${0:A:h}
 mkdir -p "$1"
-xcrun swiftc -O -target "$(uname -m)-apple-macos12.0" \
-  -framework AppKit -framework WebKit -framework Carbon \
-  "$script_dir/Launcher.swift" -o "$1/Prompt Keeper"
+compile() {
+  xcrun swiftc -O -target "$1-apple-macos12.0" -framework AppKit -framework WebKit -framework Carbon \
+    "$script_dir/Launcher.swift" -o "$2"
+}
+if [[ ${PROMPT_KEEPER_UNIVERSAL:-0} == 1 ]]; then
+  scratch=$(mktemp -d)
+  trap 'rm -rf "$scratch"' EXIT
+  compile arm64 "$scratch/arm64"
+  compile x86_64 "$scratch/x86_64"
+  xcrun lipo -create "$scratch/arm64" "$scratch/x86_64" -output "$1/Prompt Keeper"
+else
+  compile "$(uname -m)" "$1/Prompt Keeper"
+fi

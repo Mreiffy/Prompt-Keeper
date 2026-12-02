@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LibraryStorage } from "./storage.mjs";
+import { checkForUpdate, installedRelease } from "./release.mjs";
 import { readVault, validVault, writeVault } from "./vault-store.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -19,6 +20,7 @@ const MAX_BODY_BYTES = 8_000_000;
 const RUN_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_OUTPUT_BYTES = 1_000_000;
 const SESSION_TOKEN = randomBytes(32).toString("hex");
+const packagedWindows = process.platform === "win32" && process.env.PROMPT_KEEPER_PACKAGED === "windows";
 let running = false;
 
 if (!["127.0.0.1", "localhost", "::1"].includes(HOST)) {
@@ -399,13 +401,26 @@ async function handleApi(req, res, url) {
     if (req.method === "GET" && url.pathname === "/api/health") {
       let libraryAvailable = true;
       try { readStoreRecord(); } catch { libraryAvailable = false; }
-      sendJson(res, 200, { status: "ok", mode: "private-desktop", libraryAvailable });
+      sendJson(res, 200, { status: "ok", mode: "private-desktop", libraryAvailable, release: installedRelease, packagedWindows });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/update") {
+      try { sendJson(res, 200, await checkForUpdate()); }
+      catch { throw new HttpError(503, "Couldn’t check GitHub. Try again or view the releases."); }
+      return;
+    }
+    if (packagedWindows && req.method === "POST" && url.pathname === "/api/quit") {
+      if (running) throw new HttpError(409, "Wait for the running task to finish.");
+      res.once("finish", () => server.close());
+      sendJson(res, 200, { closed: true });
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/state") {
       sendJson(res, 200, {
         ...readStoreRecord(),
         meta: {
+          release: installedRelease,
+          canQuit: packagedWindows,
           defaultCwd: DEFAULT_CWD,
           platform: process.platform,
           sessionToken: SESSION_TOKEN,
@@ -553,7 +568,18 @@ server.on("error", async error => {
   if (openOnStart && error.code === "EADDRINUSE") {
     try {
       const response = await fetch(`http://localhost:${PORT}/api/health`, { signal: AbortSignal.timeout(2000), redirect: "error" });
-      if (response.ok && (await response.json()).mode === "private-desktop") { openBrowser(PORT); return; }
+      if (response.ok) {
+        const existing = await response.json();
+        if (existing.mode === "private-desktop") {
+          if (packagedWindows && (!existing.packagedWindows || existing.release?.build !== installedRelease.build || existing.release?.version !== installedRelease.version)) {
+            console.error("Close the other running copy of Prompt Keeper before opening this download.");
+            process.exitCode = 1;
+            return;
+          }
+          openBrowser(PORT);
+          return;
+        }
+      }
     } catch { /* Report the occupied port below. */ }
   }
   console.error(error.message);

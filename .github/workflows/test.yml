@@ -24,3 +24,36 @@ jobs:
       - run: npm run test:browser
       - if: runner.os == 'macOS'
         run: npm run build:mac
+      - if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'macOS'
+        run: python3 desktop/release.py macos
+      - if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Windows'
+        run: python desktop/release.py windows
+      - if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Linux'
+        run: python3 desktop/release.py extension
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ runner.os }}
+          path: build/release/*.zip
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: build/release
+      - name: Publish tested downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+          cd build/release
+          sha256sum Prompt-Keeper-{macOS-universal,Windows-x64,Browser-Extension}.zip > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt --verify-tag --title "Prompt Keeper $GITHUB_REF_NAME" --generate-notes

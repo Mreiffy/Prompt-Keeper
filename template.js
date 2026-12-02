@@ -1,3 +1,11 @@
+export const commandCollection = "Terminal commands";
+export function isCommand(item) {
+  return typeof item?.collection === "string" && item.collection.trim().toLowerCase() === commandCollection.toLowerCase();
+}
+export function itemVariables(item) { return isCommand(item) ? [] : extractVariables(item?.content || ""); }
+export function itemText(item, values, trim = false) {
+  return isCommand(item) ? item.content : fillVariables(item?.content || "", values, trim);
+}
 // Square brackets require an uppercase name so normal prose and Markdown links stay literal.
 const PLACEHOLDER = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}|\[([A-Z][A-Z0-9_. -]*(?:['’][sS])?)\](?!\()/g;
 function variableKey(name) { return name.trim().replace(/['’][sS]$/, "").toLowerCase().replace(/\s+/g, "_"); }

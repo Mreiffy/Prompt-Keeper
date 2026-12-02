@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
+import { installedRelease } from "./release.mjs";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { extractVariables, fillVariables } from "./template.js";
+import { itemText, itemVariables } from "./template.js";
 
 const directory = process.env.PROMPT_KEEPER_DATA_DIR || fileURLToPath(new URL("./data/", import.meta.url));
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -23,7 +24,7 @@ function library() {
     return rows.map(row => {
       const slug = row.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 70) || "prompt";
       const name = slug + "-" + createHash("sha256").update(row.id).digest("hex").slice(0, 12);
-      return { ...row, name, tags: JSON.parse(row.tags || "[]"), variables: extractVariables(row.content) };
+      return { ...row, name, tags: JSON.parse(row.tags || "[]"), variables: itemVariables(row) };
     });
   } catch { throw Object.assign(new Error("Open Prompt Keeper first and use the data directory from Workspace settings → Copy MCP config."), { code: -32603 }); }
   finally { db?.close(); }
@@ -34,13 +35,13 @@ function render(prompt, values) {
   if (!values || typeof values !== "object" || Array.isArray(values) || Object.values(values).some(v => typeof v !== "string")) invalid("Supply text values for the prompt inputs.");
   const missing = prompt.variables.filter(key => !Object.hasOwn(values, key) || !values[key].trim());
   if (missing.length) invalid("Fill these prompt inputs: " + missing.join(", "));
-  return fillVariables(prompt.content, values);
+  return itemText(prompt, values);
 }
 function handle(method, params) {
   switch (method) {
     case "initialize":
       return { protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0],
-        capabilities: { tools: {}, prompts: {} }, serverInfo: { name: "prompt-keeper", version: "1.3.3" } };
+        capabilities: { tools: {}, prompts: {} }, serverInfo: { name: "prompt-keeper", version: installedRelease.version } };
     case "ping": return {};
     case "tools/list": return { tools };
     case "tools/call": {

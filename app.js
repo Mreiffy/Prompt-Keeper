@@ -1,4 +1,4 @@
-import { extractVariables, fillVariables } from "./template.js";
+import { commandCollection, extractVariables, isCommand, itemText, itemVariables } from "./template.js";
 import { setupVault } from "./vault.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -327,6 +327,7 @@ function filterPrompts() {
       if (Boolean(prompt.deletedAt) !== (state.view === "trash")) return false;
       if (state.view === "favorites" && !prompt.favorite) return false;
       if (state.view === "recent" && !prompt.lastUsedAt) return false;
+      if (state.view === "commands" && !isCommand(prompt)) return false;
       if (state.selectedCollection && cleanCollection(prompt.collection) !== state.selectedCollection) return false;
       if (state.selectedTags.size) {
         for (const tag of state.selectedTags) {
@@ -438,10 +439,10 @@ function relativeDate(value) {
 }
 
 function renderedPrompt() {
-  return fillVariables(selectedPrompt()?.content || "", state.variables);
+  return itemText(selectedPrompt(), state.variables);
 }
 function missingVariables() {
-  return extractVariables(selectedPrompt()?.content || "").filter((name) => !state.variables[name]?.trim());
+  return itemVariables(selectedPrompt()).filter((name) => !state.variables[name]?.trim());
 }
 function refreshUsePreview() {
   const missing = missingVariables();
@@ -449,7 +450,7 @@ function refreshUsePreview() {
   els.missingInputs.classList.toggle("needs-input", Boolean(missing.length));
   els.copyPromptBtn.disabled = Boolean(missing.length) || !selectedPrompt()?.content.trim();
   els.copyPromptBtn.classList.remove("copied");
-  els.copyPromptBtn.innerHTML = `${icon("copy")}<span>Copy prompt</span>`;
+  els.copyPromptBtn.innerHTML = `${icon("copy")}<span>${isCommand(selectedPrompt()) ? "Copy command" : "Copy prompt"}</span>`;
   els.renderedPrompt.textContent = renderedPrompt();
   els.commandPreview.textContent = heredocCommand(state.runTool);
   els.previewStats.textContent = `${renderedPrompt().trim().split(/\s+/).filter(Boolean).length} words`;
@@ -734,14 +735,15 @@ function closeLauncher() {
 }
 
 function launcherText(prompt) {
-  return fillVariables(prompt.content, state.launcherValues, true);
+  return itemText(prompt, state.launcherValues, true);
 }
 
 function updateLauncherPreview() {
   const prompt = state.prompts.find(item => item.id === state.launcherId);
   if (!prompt) return;
+  $("#launcherCopyBtn span").textContent = isCommand(prompt) ? "Copy command" : "Copy prompt";
   $("#launcherPreview").textContent = launcherText(prompt);
-  const missing = extractVariables(prompt.content).filter(key => !state.launcherValues[key]?.trim());
+  const missing = itemVariables(prompt).filter(key => !state.launcherValues[key]?.trim());
   $("#launcherMissing").textContent = missing.length ? `${missing.length} input${missing.length === 1 ? "" : "s"} to fill` : "Ready to copy";
   $("#launcherCopyBtn").disabled = Boolean(missing.length) || !prompt.content.trim() || state.launcherBusy;
   $("#launcherInsertBtn").disabled = $("#launcherCopyBtn").disabled;
@@ -754,7 +756,7 @@ function selectLauncherPrompt(id) {
   state.launcherId = id; state.launcherValues = Object.create(null);
   $("#launcherSearchView").hidden = true; $("#launcherPromptView").hidden = false;
   $("#launcherPromptTitle").textContent = prompt.title; $("#launcherPromptCollection").textContent = prompt.collection;
-  $("#launcherVariables").innerHTML = extractVariables(prompt.content).map(key => `<label class="variable-field"><span>${escapeHtml(key.replaceAll("_", " ").replace(/^./, letter => letter.toUpperCase()))}</span><input data-launcher-var="${escapeHtml(key)}" autocomplete="off" /></label>`).join("");
+  $("#launcherVariables").innerHTML = itemVariables(prompt).map(key => `<label class="variable-field"><span>${escapeHtml(key.replaceAll("_", " ").replace(/^./, letter => letter.toUpperCase()))}</span><input data-launcher-var="${escapeHtml(key)}" autocomplete="off" /></label>`).join("");
   updateLauncherPreview();
   ($("#launcherVariables input") || (!$("#launcherInsertBtn").hidden ? $("#launcherInsertBtn") : $("#launcherCopyBtn"))).focus();
 }
@@ -1015,6 +1017,7 @@ function renderFilters() {
     ["all", "All prompts", "files", active.length],
     ["favorites", "Favorites", "star", active.filter((prompt) => prompt.favorite).length],
     ["recent", "Recent", "clock-3", recentCount],
+    ["commands", commandCollection, "terminal", active.filter(isCommand).length],
     ["trash", "Trash", "trash-2", state.prompts.length - active.length],
     ["foundry", "Discover", "compass", state.suggestions.length],
   ];
@@ -1070,12 +1073,12 @@ function renderFilters() {
       .join("") || `<div class="no-vars">No packs</div>`;
 }
 
-function resetFilters() {
+function resetFilters({ showCommands = false } = {}) {
   state.listLimit = 60;
   state.search = "";
   state.selectedTags.clear();
   state.selectedCollection = "";
-  state.view = "all";
+  state.view = showCommands ? "commands" : "all";
   els.searchInput.value = "";
   localStorage.setItem("promptKeeper.selectedCollection", "");
   render();
@@ -1093,12 +1096,16 @@ function setFocusMode(enabled) {
 }
 
 function renderList() {
+  const commands = state.mode === "library" && state.view === "commands";
+  els.newPromptBtn.querySelector("span").textContent = commands ? "New command" : "New prompt";
+  els.emptyNewBtn.querySelector("span").textContent = commands ? "New command" : "New prompt";
+  els.emptyState.querySelector("h2").textContent = commands ? "Select a command" : "Select a prompt";
   const filters = [state.search.trim() && `Search: ${state.search.trim()}`, state.selectedCollection && `Pack: ${state.selectedCollection}`, ...[...state.selectedTags].map((tag) => `#${tag}`), state.view !== "all" && state.view].filter(Boolean);
   els.activeFilters.textContent = filters.join(" · ");
   els.activeFilters.hidden = !filters.length;
   els.resetFiltersBtn.hidden = !filters.length;
   if (state.mode !== "library" && state.focusMode) setFocusMode(false);
-  els.searchInput.placeholder = state.mode === "foundry" ? "Search templates" : "Search your prompts";
+  els.searchInput.placeholder = state.mode === "foundry" ? "Search templates" : commands ? "Search your commands" : "Search your prompts";
   els.listContext.textContent = state.mode === "foundry" ? "Curated templates" : state.view === "trash" ? "Nothing is permanently deleted" : "Your reusable ideas";
   els.libraryTotal.textContent = `${state.prompts.filter((p) => !p.deletedAt).length} prompts in your library`;
   els.foundryToggleBtn.classList.toggle("active", state.mode === "foundry");
@@ -1108,7 +1115,7 @@ function renderList() {
     return;
   }
 
-  els.listTitle.textContent = ({all:"All prompts",favorites:"Favorites",recent:"Recently used",trash:"Trash"})[state.view] || "All prompts";
+  els.listTitle.textContent = ({all:"All prompts",favorites:"Favorites",recent:"Recently used",commands:commandCollection,trash:"Trash"})[state.view] || "All prompts";
   els.sortSelect.hidden = state.view === "recent" || state.view === "trash";
   const prompts = filterPrompts();
   if (!state.editing && !prompts.some((p) => p.id === state.selectedId)) {
@@ -1128,11 +1135,14 @@ function renderList() {
             </span>
             <span class="card-body">${escapeHtml(prompt.content || "Empty prompt")}</span>
             <span class="card-bottom"><span class="collection-dot" data-color="${collectionColor(prompt.collection)}"></span><span class="card-collection">${escapeHtml(cleanCollection(prompt.collection))}</span><span>&middot; ${prompt.deletedAt ? "In Trash" : `<time datetime="${escapeHtml(prompt.updatedAt)}" title="Last edited ${escapeHtml(fullTimestamp(prompt.updatedAt))}">${escapeHtml(relativeDate(prompt.updatedAt))}</time>`}</span></span>
-            ${prompt.deletedAt ? "" : `<button class="card-quick" type="button" title="${extractVariables(prompt.content).length ? "Fill in prompt" : "Copy prompt"}" aria-label="Use ${escapeHtml(prompt.title)}" data-copy-prompt-id="${escapeHtml(prompt.id)}">${icon(extractVariables(prompt.content).length ? "arrow-up-right" : "copy")}</button>`}
+            ${prompt.deletedAt ? "" : `<button class="card-quick" type="button" title="${isCommand(prompt) ? "Copy command" : itemVariables(prompt).length ? "Fill in prompt" : "Copy prompt"}" aria-label="Use ${escapeHtml(prompt.title)}" data-copy-prompt-id="${escapeHtml(prompt.id)}">${icon(itemVariables(prompt).length ? "arrow-up-right" : "copy")}</button>`}
           </article>
         `;
       })
       .join("") || `<div class="search-empty">${icon(state.view === "trash" ? "trash-2" : "search")}<strong>${state.view === "trash" ? "Trash is empty" : state.view === "favorites" ? "No favorites yet" : state.view === "recent" ? "No recent prompts" : state.prompts.filter((p) => !p.deletedAt).length ? "No matching prompts" : "Your library starts here"}</strong><p>${state.view === "trash" ? "Moved prompts will appear here." : "Create a prompt or browse your library."}</p><button class="btn ghost" data-empty-action="${state.prompts.filter((p) => !p.deletedAt).length ? "reset" : "new"}">${state.prompts.filter((p) => !p.deletedAt).length ? "Show all prompts" : "New prompt"}</button></div>`;
+  if (commands && !prompts.length && !state.search && !state.selectedTags.size && !state.selectedCollection) {
+    els.promptList.innerHTML = '<div class="search-empty"><strong>Save your first command</strong><p>Keep commands here to copy into Terminal or PowerShell.</p><button class="btn ghost" data-empty-action="new">New command</button><button class="mini-btn" data-empty-action="reconnect">Add Desktop Commander reconnect command</button></div>';
+  }
   if (prompts.length > state.listLimit) els.promptList.insertAdjacentHTML("beforeend", `<button class="btn ghost load-more" data-empty-action="more">Show more (${prompts.length - state.listLimit})</button>`);
 }
 
@@ -1169,7 +1179,7 @@ function renderSuggestionList() {
 }
 
 function renderVariables(prompt) {
-  const names = extractVariables(prompt.content);
+  const names = itemVariables(prompt);
   els.variableSection.hidden = !names.length;
   for (const key of Object.keys(state.variables)) {
     if (!names.includes(key)) delete state.variables[key];
@@ -1190,7 +1200,7 @@ function renderVariables(prompt) {
 }
 
 function renderPromptBrief(prompt) {
-  els.promptBrief.textContent = `${prompt.content.trim().split(/\s+/).filter(Boolean).length} words · ${extractVariables(prompt.content).length} inputs`;
+  els.promptBrief.textContent = `${prompt.content.trim().split(/\s+/).filter(Boolean).length} words · ${itemVariables(prompt).length} inputs`;
 }
 
 function tagSuggestionPool(prompt) {
@@ -1318,6 +1328,16 @@ function renderDetail() {
   }
 
   const deleted = Boolean(prompt.deletedAt);
+  const command = isCommand(prompt);
+  $("#useInChat").hidden = command;
+  $("#previewLabel").textContent = command ? "Command preview" : "Prompt preview";
+  $("#useModeLabel").textContent = command ? "Use command" : "Use prompt";
+  $("#contentLabel").textContent = command ? "Command" : "Prompt";
+  els.contentInput.setAttribute("aria-label", command ? "Command content" : "Prompt content");
+  els.renderedPrompt.classList.toggle("terminal-text", command);
+  els.contentInput.classList.toggle("terminal-text", command);
+  els.contentInput.spellcheck = !command;
+  els.improvePromptBtn.hidden = command;
   els.useTitle.textContent = prompt.title;
   els.useMeta.innerHTML = `<span class="collection-label"><span class="collection-dot" data-color="${collectionColor(prompt.collection)}"></span>${escapeHtml(cleanCollection(prompt.collection))}</span>`;
   renderAuditDates(prompt);
@@ -1332,7 +1352,7 @@ function renderDetail() {
   els.favoriteBtn.setAttribute("aria-pressed", String(Boolean(prompt.favorite)));
   els.favoriteBtn.title = prompt.favorite ? "Remove from favorites" : "Add to favorites";
   els.favoriteBtn.setAttribute("aria-label", els.favoriteBtn.title);
-  els.toolsPanel.hidden = deleted;
+  els.toolsPanel.hidden = deleted || command;
   els.useView.hidden = deleted || state.editing;
   els.editView.hidden = deleted || !state.editing;
   for (const [tab, active] of [[els.editToggleBtn, state.editing], [els.useModeBtn, !state.editing]]) {
@@ -1392,18 +1412,31 @@ function render() {
   hydrateIcons();
 }
 
+function configureCapture() {
+  const command = $("#captureType").value === "command";
+  $("#captureHeading").textContent = command ? "New terminal command" : "New prompt";
+  $("#captureLabel").textContent = command ? "Command" : "Prompt";
+  $("#captureSave").textContent = command ? "Save command" : "Create prompt";
+  els.captureContent.placeholder = command ? "Paste a terminal command" : "Write a prompt with {{inputs}} when needed";
+  els.captureContent.spellcheck = !command;
+  els.captureContent.classList.toggle("terminal-text", command);
+}
+$("#captureType").addEventListener("change", configureCapture);
 function createPrompt() {
   if (!state.loaded) return;
+  if (!els.captureTitle.value && !els.captureContent.value) $("#captureType").value = state.view === "commands" && state.mode === "library" ? "command" : "prompt";
+  configureCapture();
   els.captureDialog.showModal();
   els.captureTitle.focus();
 }
 function capturePrompt(event) {
   event.preventDefault();
   const title = els.captureTitle.value.trim();
-  const content = els.captureContent.value.trim();
-  if (!title || !content) { showToast("Add a title and prompt first."); return; }
+  const command = $("#captureType").value === "command";
+  const content = command ? els.captureContent.value : els.captureContent.value.trim();
+  if (!title || !content.trim()) { showToast(command ? "Add a name and command first." : "Add a title and prompt first."); return; }
   const now = nowIso();
-  const prompt = { id: uid(), title, content, collection: "General", tags: [], notes: "", favorite: false, createdAt: now, updatedAt: now, lastUsedAt: "", useCount: 0, versions: [], deletedAt: "" };
+  const prompt = { id: uid(), title, content, collection: command ? commandCollection : "General", tags: [], notes: "", favorite: false, createdAt: now, updatedAt: now, lastUsedAt: "", useCount: 0, versions: [], deletedAt: "" };
   state.prompts.unshift(prompt);
   state.selectedId = prompt.id;
   state.mode = "library";
@@ -1411,13 +1444,13 @@ function capturePrompt(event) {
   state.variables = Object.create(null);
   localStorage.setItem("promptKeeper.selectedId", prompt.id);
   localStorage.setItem("promptKeeper.mode", "library");
-  resetFilters();
+  resetFilters({ showCommands: command });
   scheduleSave();
   els.captureDialog.close();
   els.captureForm.reset();
   showMobileDetail();
   (els.variableFields.querySelector("input") || els.copyPromptBtn).focus();
-  showToast("Prompt created");
+  showToast(command ? "Command saved" : "Prompt created");
 }
 
 function importSuggestion(id = state.selectedSuggestionId) {
@@ -1457,7 +1490,7 @@ function importSuggestion(id = state.selectedSuggestionId) {
   state.prompts.unshift(prompt);
   state.mode = "library";
   state.editing = false;
-  state.view = "all";
+  state.view = isCommand(prompt) ? "commands" : "all";
   state.search = "";
   els.searchInput.value = "";
   state.selectedTags.clear();
@@ -1584,8 +1617,8 @@ async function copyPromptById(id) {
   render();
   showMobileDetail();
   els.useView.scrollIntoView({ behavior: "smooth", block: "start" });
-  if (extractVariables(prompt.content).length) els.variableFields.querySelector("input")?.focus();
-  else if (prompt.content.trim() && await copyText(prompt.content, "Prompt")) markPromptUsed(id);
+  if (itemVariables(prompt).length) els.variableFields.querySelector("input")?.focus();
+  else if (prompt.content.trim() && await copyText(prompt.content, isCommand(prompt) ? "Command" : "Prompt")) markPromptUsed(id);
 }
 
 function downloadStore(prompts = state.prompts) {
@@ -1987,17 +2020,63 @@ $("#mobileFiltersBtn").addEventListener("click", (event) => {
 });
 els.emptyNewBtn.addEventListener("click", createPrompt);
 els.settingsBtn.addEventListener("click", () => {
+  const release = state.meta.release;
+  $("#installedVersion").textContent = release ? `Version ${release.version} (build ${release.build})` : "Version unavailable";
+  $("#quitDesktop").hidden = !state.meta.canQuit;
   els.settingsLibraryCount.textContent = `${state.prompts.length} regular prompts, including Trash and history. Back up the vault in Private prompts.`;
   els.settingsTools.textContent = [state.meta.tools?.codexExec ? "Codex available" : "Codex not found", state.meta.tools?.claudePrint ? "Claude available" : "Claude not found"].join(" / ");
   els.settingsDialog.showModal();
 });
+$("#quitDesktop").addEventListener("click", async () => {
+  if (!await confirmAction("Quit Prompt Keeper?", "This closes the local server for all open windows.", "Quit")) return;
+  if (state.saveInFlight || state.saveRevision !== state.savedRevision) { showToast("Wait for your changes to save."); return; }
+  try {
+    const response = await fetch("/api/quit", { method: "POST", headers: requestHeaders(), body: "{}" });
+    if (!response.ok) throw new Error();
+    document.body.textContent = "Prompt Keeper is closed. You can close this tab.";
+  } catch { showToast("Could not quit. Wait for any running task and try again."); }
+});
+$("#checkUpdate").addEventListener("click", async event => {
+  const button = event.currentTarget, status = $("#updateStatus");
+  button.disabled = true;
+  status.parentElement.hidden = false;
+  status.textContent = "Checking GitHub…";
+  try {
+    const response = await fetch("/api/update");
+    if (!response.ok) throw new Error();
+    const result = await response.json();
+    status.textContent = result.available ? `Version ${result.latest} is available.` : "You’re up to date.";
+  } catch { status.textContent = "Couldn’t check GitHub. Try again or view the releases."; }
+  finally { button.disabled = false; }
+});
 function openChatSetup() {
   const prompt = selectedPrompt();
+  $("#chatHandoff").hidden = !prompt || Boolean(prompt.deletedAt) || isCommand(prompt);
+  $("#chatHandoffStatus").textContent = "";
+  $("#chatOpenLink").hidden = true;
+  $("#extensionInstall").open = false;
   $("#chatShortcut").textContent = state.meta.platform === "darwin" ? "Option+Shift+P" : "Alt+Shift+P";
-  $("#chatTryPrompt").textContent = prompt && !prompt.deletedAt ? `Find “${prompt.title}” and fill its inputs.` : "Choose a saved prompt and fill its inputs.";
+  $("#chatTryPrompt").textContent = prompt && !prompt.deletedAt ? `Find “${prompt.title}”${itemVariables(prompt).length ? " and fill its inputs" : ""}.` : "Choose a saved prompt.";
   $("#connectStatus").textContent = "";
   $("#chatDialog").showModal();
 }
+const chatSites = { ChatGPT: "https://chatgpt.com/", Claude: "https://claude.ai/new", Gemini: "https://gemini.google.com/app", Grok: "https://grok.com/" };
+$("#chatProvider").addEventListener("change", () => { $("#chatOpenLink").hidden = true; $("#chatHandoffStatus").textContent = ""; });
+$("#copyOpenChat").addEventListener("click", async () => {
+  if (missingVariables().length) {
+    $("#chatDialog").close(); els.settingsDialog.close(); readyToUse(); return;
+  }
+  const prompt = selectedPrompt(), provider = $("#chatProvider").value, url = chatSites[provider];
+  if (!prompt || !url || isCommand(prompt)) return;
+  const copied = await copyText(renderedPrompt(), "Prompt");
+  if (!copied) { $("#chatHandoffStatus").textContent = "Clipboard unavailable. Select the prompt preview and copy it."; return; }
+  markPromptUsed(prompt.id);
+  const link = $("#chatOpenLink");
+  link.textContent = "Open " + provider; link.href = url; link.hidden = false;
+  $("#chatHandoffStatus").textContent = "Copied. Paste into " + provider + " when you’re ready.";
+  if (window.webkit?.messageHandlers?.promptKeeper) nativeMessage({ type: "openChat", provider });
+  else link.click();
+});
 $("#useInChat").addEventListener("click", openChatSetup);
 $("#chatSettings").addEventListener("click", openChatSetup);
 $("#chatClose").addEventListener("click", () => $("#chatDialog").close());
@@ -2137,6 +2216,7 @@ els.promptList.addEventListener("click", (event) => {
   const action = event.target.closest("[data-empty-action]")?.dataset.emptyAction;
   if (action === "reset") resetFilters();
   if (action === "new") createPrompt();
+  if (action === "reconnect") importSuggestion("reconnect-desktop-commander");
   if (action === "more") { state.listLimit += 60; renderList(); hydrateIcons(); }
 });
 window.addEventListener("beforeunload", (event) => {
@@ -2311,7 +2391,7 @@ els.clearVarsBtn.addEventListener("click", () => {
 els.copyPromptBtn.addEventListener("click", async () => {
   if (!readyToUse()) return;
   const prompt = selectedPrompt();
-  const copied = await copyText(renderedPrompt(), "Prompt");
+  const copied = await copyText(renderedPrompt(), isCommand(prompt) ? "Command" : "Prompt");
   if (copied && prompt) { markPromptUsed(prompt.id); showCopyFeedback(prompt.id); }
 });
 els.copyCodexBtn.addEventListener("click", async () => {

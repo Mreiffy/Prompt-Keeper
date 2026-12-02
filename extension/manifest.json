@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Prompt Keeper",
-  "version": "1.3.3",
+  "version": "1.4.0",
   "description": "Find a saved local prompt, fill its inputs, and insert it into the current chat.",
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": ["http://127.0.0.1/*"],

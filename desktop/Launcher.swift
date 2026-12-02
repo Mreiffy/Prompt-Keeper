@@ -23,7 +23,8 @@ struct Configuration {
         guard !data.isEmpty, (data.hasPrefix("/") || data.hasPrefix("~/")) else { throw ConfigError.invalidDataDirectory }
         self.dataDirectory = (data as NSString).expandingTildeInPath
         self.appDirectory = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/prompt-keeper", isDirectory: true)
-        let paths = [NSHomeDirectory() + "/.local/bin/node", "/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"]
+        let paths = [Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/runtime/node").path,
+                     NSHomeDirectory() + "/.local/bin/node", "/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"]
             + (environment["PATH"] ?? "").split(separator: ":").map { String($0) + "/node" }
         self.node = paths.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
@@ -144,7 +145,7 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
             } else {
                 let alert = NSAlert()
                 alert.messageText = "Prompt Keeper could not start"
-                alert.informativeText = "Check the bundled server, Node installation, port, and ~/Library/Logs/Prompt Keeper/server.log."
+                alert.informativeText = "If you just replaced an older copy, restart your Mac once and reopen Prompt Keeper. For other startup problems, see ~/Library/Logs/Prompt Keeper/server.log."
                 alert.runModal()
             }
         }
@@ -310,6 +311,9 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "promptKeeper", message.frameInfo.isMainFrame, config.trusted(message.frameInfo.request.url), let webView = message.webView, config.trusted(webView.url), let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
         switch type {
+        case "openChat":
+            let sites = ["ChatGPT": "https://chatgpt.com/", "Claude": "https://claude.ai/new", "Gemini": "https://gemini.google.com/app", "Grok": "https://grok.com/"]
+            if let provider = body["provider"] as? String, let site = sites[provider], let url = URL(string: site) { NSWorkspace.shared.open(url) }
         case "showExtension":
             let folder = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Browser Extension", isDirectory: true)
             NSWorkspace.shared.open(folder)
@@ -400,7 +404,10 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         URLSession.shared.dataTask(with: request) { data, response, _ in
             defer { semaphore.signal() }
             guard let response = response as? HTTPURLResponse, response.statusCode == 200, let data = data, let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
-            result = json["mode"] as? String == "private-desktop"
+            guard json["mode"] as? String == "private-desktop", let release = json["release"] as? [String: Any],
+                  let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                  let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return }
+            result = release["version"] as? String == version && (release["build"] as? NSNumber)?.stringValue == build
         }.resume()
         _ = semaphore.wait(timeout: .now() + 2)
         return result

@@ -2,13 +2,31 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
+import { checkForUpdate, installedRelease } from "../release.mjs";
 import { appDirectory, mutationHeaders, startTestServer } from "./helpers.mjs";
+
+test("update checks compare stable GitHub versions numerically and handle unavailable releases", async () => {
+  const [major, minor] = installedRelease.version.split(".").map(Number);
+  const check = (tag_name, extra = {}) => checkForUpdate(async url => {
+    assert.equal(url, "https://api.github.com/repos/Mreiffy/Prompt-Keeper/releases/latest");
+    return Response.json({ tag_name, ...extra });
+  });
+  const newer = [major, minor + 10, 0].join(".");
+  assert.deepEqual(await check("v" + newer), { latest: newer, available: true });
+  assert.deepEqual(await check("v" + installedRelease.version), { latest: installedRelease.version, available: false });
+  assert.equal((await check("v0.0.1")).available, false);
+  await assert.rejects(check("v" + newer, { prerelease: true }), /stable release/);
+  await assert.rejects(check("invalid"), /stable release/);
+  await assert.rejects(checkForUpdate(async () => new Response(null, { status: 404 })), /unavailable/);
+});
 
 test("the copied MCP configuration runs read-only prompt discovery, rendering, and tools", async t => {
   const server = await startTestServer();
   t.after(() => server.stop());
   const state = await server.state();
   state.store.prompts[1].deletedAt = new Date().toISOString();
+  const command = "  printf '%s' '[A-Z]' '{{.Names}}'\n";
+  state.store.prompts.push({ id: "three", title: "Print literally", collection: "Terminal commands", content: command });
   const save = await fetch(server.base + "/api/state", { method: "PUT", headers: mutationHeaders(state), body: JSON.stringify(state.store) });
   assert.equal(save.status, 200);
   const config = (await (await fetch(server.base + "/api/mcp-config")).json()).mcpServers["prompt-keeper"];
@@ -21,8 +39,12 @@ test("the copied MCP configuration runs read-only prompt discovery, rendering, a
   };
   const [init, listed, searched] = call([["initialize", {protocolVersion:"2025-06-18"}],["prompts/list", {}],["tools/call", {name:"search_prompts", arguments:{query:"company"}}]]);
   assert.equal(init.result.protocolVersion,"2025-06-18");
-  assert.equal(listed.result.prompts.length,1); const prompt = listed.result.prompts[0];
+  assert.equal(listed.result.prompts.length,2); const prompt = listed.result.prompts.find(p => p.title === "Company brief");
   assert.deepEqual(prompt.arguments.map(a => a.name),["company","audience"]);
+  const snippet = listed.result.prompts.find(p => p.title === "Print literally");
+  assert.deepEqual(snippet.arguments, []);
+  const [literal] = call([["prompts/get", { name: snippet.name, arguments: { "a-z": "keep literal" } }]]);
+  assert.equal(literal.result.messages[0].content.text, command);
   assert.equal(JSON.parse(searched.result.content[0].text).matches[0].id,"one");
   const values = { company:"Acme", audience:"readers" };
   const [templated, filled, trashed] = call([["prompts/get",{name:prompt.name,arguments:values}],["tools/call",{name:"get_prompt",arguments:{id:"one",values}}],["tools/call",{name:"get_prompt",arguments:{id:"two"}}]]);

@@ -1,6 +1,6 @@
 import {
   createVault, deviceAvailable, deviceBinding, disableDevice, enableDevice,
-  openDraft, openEntries, sealDraft, sealEntries, unlockWithDevice, unlockWithSecret,
+  openDraft, openEntries, sealDraft, sealEntries, unlockWithDevice, unlockWithSecret, wrapVaultKey,
 } from "./vault-crypto.js";
 import { mergePrivateEntries, validPrivateEntries, validVault } from "./vault-format.js";
 
@@ -13,6 +13,9 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
   const dialog = byId("vaultDialog"), controls = byId("vaultControls");
   const auth = byId("vaultAuth"), editor = byId("vaultEditor"), list = byId("vaultList");
   const secret = byId("vaultSecret"), confirmation = byId("vaultConfirm");
+  const oldSecret = byId("vaultCurrent"), credentialFields = [oldSecret, secret, confirmation];
+  const deviceUnlock = byId("vaultDeviceUnlock"), deviceSetup = byId("vaultDeviceSetup");
+  const touchId = Boolean(window.webkit?.messageHandlers?.privateVaultDevice);
   const title = byId("vaultTitle"), content = byId("vaultContent");
   let current = null, timer;
   let lastDraftWrite = Promise.resolve(true);
@@ -21,17 +24,17 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     input.type = visible ? "text" : "password";
     const button = input.nextElementSibling;
     const name = input.inputMode === "numeric" ? "PIN" : "password";
-    const label = (visible ? "Hide " : "Show ") + name + (input === confirmation ? " confirmation" : "");
+    const label = (visible ? "Hide " : "Show ") + (input === oldSecret ? "current " : "") + name + (input === confirmation ? " confirmation" : "");
     button.setAttribute("aria-label", label);
     button.title = label;
   }
-  function clearSecrets() {
-    for (const input of [secret, confirmation]) {
-      input.value = "";
+  function clearSecrets(keepCurrent = false) {
+    for (const input of credentialFields) {
+      if (input !== oldSecret || !keepCurrent) input.value = "";
       setSecretVisibility(input, false);
     }
   }
-  for (const input of [secret, confirmation]) {
+  for (const input of credentialFields) {
     input.nextElementSibling.addEventListener("click", event => {
       const { selectionStart, selectionEnd, selectionDirection } = input;
       setSecretVisibility(input, input.type === "password");
@@ -147,35 +150,46 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
       status(cancelled ? "Device unlock was cancelled or unavailable. You can use your password or PIN." : error.message || String(error), true);
       if (!auth.hidden) {
         controls.disabled = false;
-        (confirmation.required && secret.value && secret.value !== confirmation.value ? confirmation : secret).focus();
+        if (view.changing && !oldSecret.value) oldSecret.focus();
+        else (confirmation.required && secret.value && secret.value !== confirmation.value ? confirmation : secret).focus();
       }
     }).finally(() => {
       if (current === view) { view.busy = false; controls.disabled = false; }
     });
   }
 
-  function authFields(view) {
+  function authFields(view, keepCurrent = false) {
     const source = view.backup || view.vault;
     const creating = !source;
-    const method = creating ? byId("vaultMethod").value : source.method;
+    const choosing = creating || view.changing;
+    const method = choosing ? byId("vaultMethod").value : source.method;
     const pin = method === "pin", name = pin ? "PIN" : "Password";
-    byId("vaultSecretLabel").textContent = name;
-    byId("vaultConfirmLabel").textContent = pin ? "Confirm PIN" : "Confirm password";
-    byId("vaultHint").textContent = creating && pin ? "Use 8–16 digits." : "";
+    byId("vaultSecretLabel").textContent = view.changing ? (pin ? "New PIN" : "New password") : name;
+    byId("vaultConfirmLabel").textContent = (view.changing ? "Confirm new " : "Confirm ") + (pin ? "PIN" : "password");
+    byId("vaultHint").textContent = choosing && pin ? "Use 8–16 digits." : "";
+    byId("vaultCurrentRow").hidden = !view.changing;
+    oldSecret.required = Boolean(view.changing);
+    oldSecret.inputMode = view.vault?.method === "pin" ? "numeric" : "text";
+    byId("vaultCurrentLabel").textContent = view.vault?.method === "pin" ? "Current PIN" : "Current password";
     byId("vaultIntro").textContent = view.backup
       ? "Unlock this backup with its original password or PIN. Restoring keeps your existing prompts."
+      : view.changing ? "Choose a new vault credential. Older backups open with the password or PIN used when they were made."
       : creating
-      ? "Create an encrypted vault on this device. Keep your password or PIN for recovery."
+      ? "Keep your password or PIN for recovery." + (view.canUseDevice ? (touchId ? " You can enable Touch ID next." : " You can enable a passkey next.") : "")
       : "Unlock your encrypted vault.";
-    byId("vaultSubmit").textContent = view.backup ? "Restore private prompts" : creating ? "Create private vault" : "Unlock";
-    byId("vaultMethodRow").hidden = byId("vaultConfirmRow").hidden = !creating;
-    confirmation.required = creating;
-    secret.autocomplete = creating ? "new-password" : "current-password";
+    const enrolled = !view.backup && !choosing && view.canUseDevice && deviceBinding(view.vault.id);
+    deviceUnlock.hidden = !enrolled;
+    deviceUnlock.textContent = touchId ? "Unlock with Touch ID" : "Unlock with passkey";
+    byId("vaultSubmit").textContent = view.backup ? "Restore private prompts" : view.changing ? "Save new credential" : creating ? "Create private vault" : enrolled ? (pin ? "Unlock with PIN" : "Unlock with password") : "Unlock";
+    byId("vaultSubmit").classList.toggle("primary", !enrolled);
+    byId("vaultMethodRow").hidden = byId("vaultConfirmRow").hidden = !choosing;
+    confirmation.required = Boolean(choosing);
+    secret.autocomplete = choosing ? "new-password" : "current-password";
     secret.inputMode = confirmation.inputMode = pin ? "numeric" : "text";
-    clearSecrets();
-    byId("vaultDeviceUnlock").hidden = Boolean(view.backup) || !(view.vault && deviceBinding(view.vault.id));
+    clearSecrets(keepCurrent);
     byId("vaultRestoreEmpty").hidden = !creating;
-    byId("vaultRestoreCancel").hidden = !view.backup;
+    byId("vaultRestoreCancel").textContent = view.changing ? "Cancel" : "Cancel restore";
+    byId("vaultRestoreCancel").hidden = !view.backup && !view.changing;
   }
   async function open() {
     if (dialog.open) return;
@@ -187,12 +201,13 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
       const response = await fetch("/api/vault", { signal: view.controller.signal });
       if (!response.ok) throw new Error("Could not read private prompts. Close and reopen to try again.");
       const record = await response.json();
+      view.canUseDevice = await deviceAvailable().catch(() => false);
       if (current !== view) return;
       Object.assign(view, { vault: record.vault, revision: record.revision, token: record.sessionToken });
       authFields(view);
       controls.disabled = auth.hidden = false;
       status("");
-      secret.focus();
+      (deviceUnlock.hidden ? secret : deviceUnlock).focus();
     });
   }
   async function persist(view, vault) {
@@ -246,22 +261,21 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     status(keepCopy ? "Recovered draft. The vault changed elsewhere. Save to keep a separate copy." : "Recovered your encrypted draft. Save or discard your changes.");
   }
   function deviceOptions(view) {
-    const setup = byId("vaultDeviceSetup"), local = byId("vaultLocalhost");
-    setup.hidden = local.hidden = true;
-    if (deviceBinding(view.vault.id)) {
-      setup.textContent = "Disable device unlock";
-      setup.hidden = false;
-      return;
-    }
-    if (!window.webkit?.messageHandlers?.privateVaultDevice && location.hostname === "127.0.0.1" && window.PublicKeyCredential) {
+    const local = byId("vaultLocalhost"), offer = byId("vaultDeviceOffer");
+    const enrolled = deviceBinding(view.vault.id);
+    const offering = view.offerDevice && view.canUseDevice && !enrolled;
+    offer.hidden = !offering;
+    deviceSetup.className = offering ? "btn primary small" : "mini-btn";
+    if (offering) offer.prepend(deviceSetup);
+    else byId("vaultSecurityActions").insertBefore(deviceSetup, local);
+    deviceSetup.hidden = !enrolled && !view.canUseDevice;
+    deviceSetup.textContent = enrolled ? "Disable device unlock" : touchId ? "Use Touch ID on this Mac" : "Use a passkey on this device";
+    local.hidden = true;
+    if (!enrolled && !touchId && location.hostname === "127.0.0.1" && window.PublicKeyCredential) {
       const url = new URL("/", location.href); url.hostname = "localhost";
       local.href = url.href; local.hidden = false;
       return;
     }
-    deviceAvailable().then(available => {
-      if (current !== view || !available) return;
-      setup.textContent = "Enable device unlock"; setup.hidden = false;
-    }).catch(() => {});
   }
   async function enter(view, key, entries) {
     if (current !== view) return;
@@ -292,7 +306,7 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     if (current !== view) return;
     controls.disabled = false;
     if (view.drafts.length === 1) resumeDraft(view, view.drafts[0]);
-    else { showList(view); byId("vaultNew").focus(); }
+    else { showList(view); (byId("vaultDeviceOffer").hidden ? byId("vaultNew") : deviceSetup).focus(); }
   }
   async function writeEntries(view, entries) {
     const contents = await sealEntries(view.vault.id, view.key, entries);
@@ -320,7 +334,16 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
   function checkDeadline() { if (current?.key && Date.now() >= current.deadline) lock(); }
   window.addEventListener("focus", checkDeadline);
   document.addEventListener("visibilitychange", checkDeadline);
-  byId("vaultMethod").addEventListener("change", () => authFields(current));
+  byId("vaultMethod").addEventListener("change", () => authFields(current, Boolean(current.changing)));
+  byId("vaultChangeCredential").addEventListener("click", () => {
+    current.changing = true;
+    byId("vaultMethod").value = current.vault.method;
+    byId("vaultWorkspace").hidden = true;
+    authFields(current);
+    auth.hidden = false;
+    status("");
+    oldSecret.focus();
+  });
   const backupFile = byId("vaultBackupFile");
   for (const id of ["vaultRestore", "vaultRestoreEmpty"]) byId(id).addEventListener("click", () => backupFile.click());
   backupFile.addEventListener("change", () => {
@@ -340,15 +363,17 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
       secret.focus();
     });
   });
-  function leaveRestore(view) {
+  function leaveAuth(view) {
+    const wasChanging = view.changing;
+    view.changing = false;
     view.backup = null;
     authFields(view);
     auth.hidden = Boolean(view.key);
     byId("vaultWorkspace").hidden = !view.key;
     status("");
-    (view.key ? byId("vaultRestore") : secret).focus();
+    (wasChanging ? byId("vaultChangeCredential") : view.key ? byId("vaultRestore") : secret).focus();
   }
-  byId("vaultRestoreCancel").addEventListener("click", () => leaveRestore(current));
+  byId("vaultRestoreCancel").addEventListener("click", () => leaveAuth(current));
   byId("vaultBackup").addEventListener("click", () => run(async view => {
     const latest = await fetch("/api/vault", { signal: view.controller.signal });
     if (!latest.ok) throw new Error("Could not read the saved vault for backup.");
@@ -380,7 +405,7 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
       const merged = mergePrivateEntries(view.entries, entries);
       if (merged.length > before) await writeEntries(view, merged);
       if (current !== view) return;
-      leaveRestore(view);
+      leaveAuth(view);
       showList(view);
     }
     if (current === view) {
@@ -395,13 +420,26 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
       if (view.backup) {
         clearSecrets();
         await restoreBackup(view, value);
-      } else if (!view.vault) {
+      } else if (!view.vault || view.changing) {
         const method = byId("vaultMethod").value;
         if (method === "pin" && !/^\d{8,16}$/.test(value)) throw new Error("Use a PIN of 8–16 digits.");
         if (!value) throw new Error("Enter a password.");
         if (value !== confirmation.value) throw new Error("The two entries must match.");
+        if (view.changing) {
+          try { await unlockWithSecret(view.vault, oldSecret.value); }
+          catch {
+            oldSecret.value = "";
+            setSecretVisibility(oldSecret, false);
+            throw new Error("The current password or PIN didn’t match.");
+          }
+          const updated = await wrapVaultKey(view.vault, view.key, method, value);
+          await persist(view, updated);
+          if (current === view) { leaveAuth(view); status(method === "pin" ? "PIN changed." : "Password changed."); }
+          return;
+        }
         const { key, vault } = await createVault(method, value);
         await persist(view, vault);
+        view.offerDevice = true;
         await enter(view, key, []);
       } else {
         clearSecrets();
@@ -416,11 +454,15 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     const key = await unlockWithDevice(view.vault.id, deviceBinding(view.vault.id), view.controller.signal);
     await enter(view, key, await openEntries(view.vault, key));
   }));
-  byId("vaultDeviceSetup").addEventListener("click", () => run(async view => {
+  byId("vaultSkipDevice").addEventListener("click", () => {
+    current.offerDevice = false; deviceOptions(current); byId("vaultNew").focus();
+  });
+  deviceSetup.addEventListener("click", () => run(async view => {
     const id = view.vault.id, enrolled = deviceBinding(id);
     if (enrolled) await disableDevice(id);
     else await enableDevice(id, view.key, view.controller.signal);
     if (current !== view) return;
+    view.offerDevice = false;
     deviceOptions(view);
     status(enrolled ? "Device unlock disabled." : "Device unlock enabled.");
   }));

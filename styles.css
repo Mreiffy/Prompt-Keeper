@@ -420,6 +420,15 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .confirm-message { font-size: 13px; line-height: 1.8; color: var(--muted); white-space: pre-line; }
 .settings-section { display: grid; }
 .chat-option + .chat-option { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 18px; }
+.release-result { font-size: 13px; color: var(--secondary); padding: 8px 0; }
+.release-result a { color: var(--blue); white-space: nowrap; }
+.terminal-text { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; }
+#extensionInstall { margin-top: 15px; }
+#extensionInstall summary { display: inline-block; color: var(--blue); font-weight: 600; cursor: pointer; }
+#extensionInstall summary::before { content: "▸ "; }
+#extensionInstall[open] summary::before { content: "▾ "; }
+.device-primary { justify-self: start; }
+.device-offer { border-bottom: 1px solid var(--line); padding-bottom: 14px; }
 .chat-option h3 { font-size: 14px; }
 .chat-option p { color: var(--secondary); font-size: 13px; line-height: 1.6; margin: 8px 0; }
 .chat-option p:empty { display: none; }

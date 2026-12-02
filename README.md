@@ -1,10 +1,14 @@
 # Prompt Keeper
 
-A private desktop prompt library built around find, fill, and copy. Requires Node 22.13+ with its bundled SQLite support. No account, cloud service, or runtime npm dependencies are required.
+A local library for reusable prompts and terminal commands. Find a prompt, fill in its inputs, and copy it anywhere. Your library stays on your computer.
 
 ## Getting started
 
-On **Windows, macOS, or Linux**, install Node.js 22.13 or newer, download or clone this repository, and run `npm start -- --open` in its folder. This starts Prompt Keeper on your computer and opens your default browser. On Windows you can also double-click **desktop/Start Prompt Keeper.cmd**. Use `npm start` for a terminal-only launch and open [localhost on port 5179](http://localhost:5179/).
+Download the [latest release](https://github.com/Mreiffy/Prompt-Keeper/releases/latest). On **macOS**, unzip the universal app and open **Prompt Keeper.app**. On **Windows x64**, extract the entire ZIP to a folder you’ll keep and open **Prompt Keeper.exe**. Both downloads include Node.js. The Mac app is ad-hoc signed and the Windows launcher is unsigned.
+
+Open **Workspace settings → Check for updates** to see the installed version and compare it with the latest release. The Windows download keeps your library in `%LOCALAPPDATA%\Prompt Keeper\data`. Choose **Quit Prompt Keeper** in Settings before replacing that download. When moving from a source checkout to the Windows download, export your regular library and encrypted vault from the old copy and import them into the new one.
+
+To run from source on **Linux, macOS, or Windows**, install Node.js 22.13 or newer, clone or download this repository, and run `npm start -- --open` in its folder. On Windows you can also double-click **desktop/Start Prompt Keeper.cmd**. Use `npm start` for a terminal-only launch.
 
 On macOS, `npm run build:mac` builds **build/Prompt Keeper.app** with Xcode Command Line Tools. The native app includes a floating launcher, a global shortcut, and a monochrome terminal logo in the menu bar.
 
@@ -14,7 +18,9 @@ Choose **Workspace settings → Appearance** for Day, Dark, or System. System fo
 
 **Agents with local MCP support.** Choose **Use in chat → Copy MCP config** beside a prompt and add the copied server to your MCP client. Claude Desktop and Gemini CLI accept the `mcpServers` JSON shape. For Codex, use `codex mcp add prompt-keeper --env PROMPT_KEEPER_DATA_DIR="<data directory>" -- "<node executable>" "<path to mcp.mjs>"` with the values from that same configuration. Restart the client, then ask it to “find my company brief prompt and fill it for Acme.” The server provides `search_prompts`, `get_prompt`, and MCP prompt templates with named inputs. It reads the regular library directly and can run while the app is closed.
 
-**ChatGPT, Grok, Claude, Gemini, and other web chats.** In Chrome or Edge, open the extensions page and enable Developer mode. Choose **Load unpacked** and select the `extension` folder from this repository. On the Mac app, **Use in chat → Extension folder** opens the bundled copy in Finder. Start Prompt Keeper, click a chat’s message box, then click the extension or press **Alt/Option+Shift+P**. Find a prompt, fill its inputs, and choose **Insert in chat**. Review it in the message box and send when ready. The extension uses the local app on port 5179 by default. Its options let you change the port.
+**ChatGPT, Grok, Claude, and Gemini.** Select a prompt and fill in any inputs. Choose **Use in chat**, pick a provider, and click **Copy and open chat**. Paste into the chat, review, and send when ready.
+
+**Insert directly into a conversation in Chrome or Edge.** Open **Use in chat → Install extension**. Download and extract the extension ZIP, or use the bundled extension folder on a Mac. On the browser’s extensions page, enable **Developer mode**, choose **Load unpacked**, and select the folder containing `manifest.json`. With Prompt Keeper running, click the chat’s message box, then the extension toolbar icon (or press **Alt/Option+Shift+P**). Select a prompt, fill in any inputs, and choose **Insert in chat**. The extension’s options let you change the default local port, 5179.
 
 The picker inserts only the prompt you choose. The MCP tools read regular prompts and exclude Trash, revision history, notes, and the encrypted vault. Neither integration needs a public server or a model-provider API key.
 
@@ -22,11 +28,15 @@ The picker inserts only the prompt you choose. The MCP tools read regular prompt
 
 Open **Private prompts** in the library navigation. Choose a nonempty password or a PIN of 8–16 digits. The eye beside each field shows or hides what you type. Use **New private prompt** to create an entry, then choose **Save private prompt**. Closing the vault or leaving it idle for five minutes locks it. As you type, an encrypted draft is saved in the current app or browser profile. Unlock again to resume it, then save or discard your changes.
 
-Choose **Enable device unlock** inside the vault to enroll compatible hardware. The native Mac app uses Touch ID and the Secure Enclave. At `localhost`, browsers can use device or nearby-phone passkeys with user verification and the WebAuthn PRF extension, including supported Face ID, fingerprint, and Windows Hello configurations. Your device chooses the verification method. The password or PIN works independently of device unlock. Keep it somewhere safe for recovery.
+After creating your vault, choose **Use Touch ID on this Mac** or **Use a passkey on this device** on supported hardware. You can also enroll later inside the vault. Device unlock is the first option the next time you open it. The native Mac app uses Touch ID and the Secure Enclave. At `localhost`, supported browsers can use a device or nearby-phone passkey with user verification and the WebAuthn PRF extension, including Face ID, fingerprint, and Windows Hello configurations.
+
+Inside the unlocked vault, choose **Change password or PIN** and enter your current credential. Your prompts and enrolled device unlock continue to work. Backups created before the change still open with their original password or PIN.
 
 Titles and text are encrypted with AES-256-GCM before being sent to the local server. PBKDF2-SHA-256 with a random salt and 600,000 iterations protects the vault key. Device enrollment uses a separate hardware- or passkey-protected copy of that key. Search, quick launch, JSON exports, and ordinary library backups contain only regular prompts. Inside **Private prompts → Backup and restore**, choose **Back up encrypted vault** to export saved private prompts. Drafts stay in the current profile. To restore, select **Restore from backup** in the vault or on its initial setup screen, then enter the backup’s original password or PIN. Restoring into an existing vault keeps its prompts and skips repeat imports.
 
 ## Library
+
+Choose **Terminal commands → New command** to save a command. Use **Copy command** to paste it into your own terminal. Commands keep their literal text, including shell brackets and double braces. New libraries include **Reconnect Desktop Commander**. In an existing library, add it from the empty Commands view or Discover.
 
 - New libraries include four prompts in **Essentials**. Use them to deepen a task, weigh a decision, check a claim, or rewrite a draft for its reader. In an existing library, search **Discover** for “Essentials” and add the ones you want.
 - Choose a prompt, fill its blanks, and copy the finished text.

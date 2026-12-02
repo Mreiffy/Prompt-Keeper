@@ -26,12 +26,16 @@ async function passwordKey(secret, salt) {
 }
 
 export async function createVault(method, secret) {
-  const id = crypto.randomUUID(), salt = random(16);
+  const id = crypto.randomUUID();
   const key = await crypto.subtle.generateKey(aes, true, ["encrypt", "decrypt"]);
-  const wrappingKey = await passwordKey(secret, salt);
-  const wrappedKey = await seal(wrappingKey, await crypto.subtle.exportKey("raw", key), id + "/key");
   const contents = await sealEntries(id, key, []);
-  return { key, vault: { version: 1, id, method, salt: encode(salt), wrappedKey, contents } };
+  return { key, vault: await wrapVaultKey({ version: 1, id, contents }, key, method, secret) };
+}
+export async function wrapVaultKey(vault, key, method, secret) {
+  const salt = random(16);
+  const wrappingKey = await passwordKey(secret, salt);
+  const wrappedKey = await seal(wrappingKey, await crypto.subtle.exportKey("raw", key), vault.id + "/key");
+  return { ...vault, method, salt: encode(salt), wrappedKey };
 }
 export async function unlockWithSecret(vault, secret) {
   const wrappingKey = await passwordKey(secret, decode(vault.salt));

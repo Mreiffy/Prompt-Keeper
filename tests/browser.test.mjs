@@ -712,6 +712,39 @@ test("private password vault locks, persists, and stays out of regular data", as
   assert.deepEqual(errors, []);
 });
 
+test("changing recovery credentials keeps vault contents and rejects stale writers", async t => {
+  const { page, context, server } = await setup(t);
+  const openVault = async (tab, password) => {
+    await tab.click("#privatePromptsBtn"); await tab.fill("#vaultSecret", password);
+    await tab.click("#vaultSubmit"); await tab.locator("#vaultWorkspace").waitFor();
+  };
+  await page.click("#privatePromptsBtn"); await page.fill("#vaultSecret", "a"); await page.fill("#vaultConfirm", "a");
+  await page.click("#vaultSubmit"); await page.click("#vaultNew"); await page.fill("#vaultTitle", "Keep me");
+  await page.fill("#vaultContent", "Existing text"); await page.getByRole("button", { name:"Save private prompt" }).click();
+  await textIncludes(page,"#vaultStatus","saved");
+  const read = async () => (await (await fetch(server.base + "/api/vault")).json()).vault;
+  const original = await read();
+  const other = await context.newPage(); await other.goto(server.base); await openVault(other,"a");
+  await page.click("#vaultChangeCredential"); await page.fill("#vaultCurrent","wrong");
+  await page.selectOption("#vaultMethod","pin"); await page.fill("#vaultSecret","14725836");
+  await page.fill("#vaultConfirm","14725836"); await page.click("#vaultSubmit");
+  await textIncludes(page,"#vaultStatus","didn’t match"); assert.deepEqual(await read(),original);
+  await page.fill("#vaultCurrent","a"); await page.click("#vaultSubmit"); await textIncludes(page,"#vaultStatus","PIN changed");
+  const changed = await read();
+  assert.equal(changed.id, original.id); assert.deepEqual(changed.contents, original.contents);
+  assert.equal(changed.method,"pin"); assert.notEqual(changed.salt,original.salt);
+  await other.click("#vaultChangeCredential"); await other.fill("#vaultCurrent","a");
+  await other.fill("#vaultSecret","b"); await other.fill("#vaultConfirm","b"); await other.click("#vaultSubmit");
+  await textIncludes(other,"#vaultStatus","another window"); assert.deepEqual(await read(),changed);
+  await page.click("#vaultLock"); await page.click("#privatePromptsBtn"); await page.fill("#vaultSecret","a");
+  await page.click("#vaultSubmit"); await textIncludes(page,"#vaultStatus","Could not unlock");
+  await page.fill("#vaultSecret","14725836"); await page.click("#vaultSubmit"); await page.click("#vaultList button");
+  assert.equal(await page.inputValue("#vaultContent"),"Existing text");
+  await page.click("#vaultChangeCredential"); await page.fill("#vaultCurrent","14725836"); await page.selectOption("#vaultMethod","password");
+  await page.fill("#vaultSecret","z"); await page.fill("#vaultConfirm","z"); await page.click("#vaultSubmit");
+  await textIncludes(page,"#vaultStatus","Password changed"); await page.click("#vaultLock"); await openVault(page,"z");
+});
+
 test("PIN vault supports a user-verified platform passkey and PIN fallback", async t => {
   const { context, page, server } = await setup(t);
   const cdp = await context.newCDPSession(page);
@@ -723,13 +756,17 @@ test("PIN vault supports a user-verified platform passkey and PIN fallback", asy
   await page.goto(server.base.replace("127.0.0.1", "localhost"));
   await page.click("#privatePromptsBtn"); await page.selectOption("#vaultMethod", "pin");
   await page.fill("#vaultSecret","14725836"); await page.fill("#vaultConfirm","14725836"); await page.click("#vaultSubmit");
+  await page.locator("#vaultDeviceOffer").waitFor(); assert.equal(await page.locator("#vaultDeviceSetup").innerText(), "Use a passkey on this device");
   await page.click("#vaultDeviceSetup"); await textIncludes(page, "#vaultStatus", "Device unlock enabled");
-  await page.click("#vaultLock"); await page.click("#privatePromptsBtn"); await page.click("#vaultDeviceUnlock");
+  await page.click("#vaultChangeCredential"); await page.fill("#vaultCurrent","14725836");
+  await page.fill("#vaultSecret","96385274"); await page.fill("#vaultConfirm","96385274"); await page.click("#vaultSubmit"); await textIncludes(page,"#vaultStatus","PIN changed");
+  await page.click("#vaultLock"); await page.click("#privatePromptsBtn"); await page.locator("#vaultDeviceUnlock").waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), "vaultDeviceUnlock"); await page.click("#vaultDeviceUnlock");
   await page.locator("#vaultWorkspace").waitFor();
   await page.click("#vaultDeviceSetup"); await textIncludes(page, "#vaultStatus", "disabled");
   await page.click("#vaultLock"); await page.click("#privatePromptsBtn"); await page.locator("#vaultSecret").waitFor();
   assert.equal(await page.locator("#vaultDeviceUnlock").isVisible(), false);
-  await page.fill("#vaultSecret", "14725836"); await page.click("#vaultSubmit"); await page.locator("#vaultWorkspace").waitFor();
+  await page.fill("#vaultSecret", "96385274"); await page.click("#vaultSubmit"); await page.locator("#vaultWorkspace").waitFor();
   await page.evaluate(() => window.dispatchEvent(new Event("promptKeeperLockPrivate")));
   assert.equal(await page.locator("#vaultDialog").isVisible(), false);
 });
@@ -741,6 +778,14 @@ test("plain prompts focus Copy and both chat setup entry points use the selected
   await page.setViewportSize({ width: 320, height: 720 });
   await page.click("#useInChat");
   await textIncludes(page, "#chatTryPrompt", "Meeting brief");
+  assert.doesNotMatch(await page.locator("#chatTryPrompt").innerText(), /fill its inputs/);
+  await page.locator("#extensionInstall summary").click();
+  assert.match(await page.getByRole("link",{name:"Download extension ZIP"}).getAttribute("href"), /Prompt-Keeper-Browser-Extension\.zip$/);
+  await page.context().route("https://claude.ai/**", route => route.fulfill({body:"Test chat"}));
+  await page.selectOption("#chatProvider","Claude");
+  const [chat] = await Promise.all([page.waitForEvent("popup"), page.click("#copyOpenChat")]);
+  await chat.waitForURL("https://claude.ai/new"); await chat.close();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"Summarize the meeting.");
   await page.click("#copyMcpConfig");
   await textIncludes(page, "#connectStatus", "Copied.");
   const config = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
@@ -750,6 +795,38 @@ test("plain prompts focus Copy and both chat setup entry points use the selected
   assert.equal(await page.evaluate(() => document.activeElement.id), "useInChat");
   await page.click("#settingsBtn"); await page.click("#chatSettings"); await page.click("#chatClose");
   assert.equal(await page.locator("#settingsDialog").isVisible(), true);
+});
+
+test("terminal commands are saved and copied literally in the library and launcher", async t => {
+  const { page, server } = await setup(t);
+  await page.click('[data-view="commands"]');
+  await page.getByRole("button",{name:"Add Desktop Commander reconnect command"}).click(); await saved(page);
+  assert.match(await page.locator("#renderedPrompt").innerText(), /^npx .*desktop-commander@latest remote$/);
+  await page.click("#newPromptBtn");
+  assert.equal(await page.inputValue("#captureType"),"command");
+  const command = "  printf '%s\\n' '[A-Z]' '{{.Names}}'\n";
+  await page.fill("#captureTitle","Print literal examples"); await page.fill("#captureContent",command);
+  await page.click("#captureSave"); await saved(page);
+  assert.equal((await server.state()).store.prompts.find(p=>p.title==="Print literal examples").content, command);
+  assert.equal(await page.locator("#variableSection").isHidden(),true);
+  assert.equal(await page.locator("#toolsPanel").isHidden(),true);
+  await page.getByRole("button",{name:"Copy command",exact:true}).click();
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),command);
+  await page.reload(); await page.click("#quickLaunchBtn"); await page.fill("#launcherSearch","Print literal examples");
+  await page.locator("#launcherResults [role=option]").first().click();
+  assert.equal(await page.locator("#launcherVariables input").count(),0);
+  await page.click("#launcherCopyBtn"); assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),command);
+});
+
+test("settings reports installed release, available updates and an offline retry", async t => {
+  const { page } = await setup(t);
+  await page.click("#settingsBtn");
+  assert.match(await page.locator("#installedVersion").innerText(), /Version \d+\.\d+\.\d+ \(build \d+\)/);
+  let reply = {latest:"99.0.0",available:true};
+  await page.route("**/api/update", route=> reply ? route.fulfill({json:reply}) : route.abort());
+  await page.click("#checkUpdate"); await textIncludes(page,"#updateStatus","99.0.0");
+  reply=null; await page.click("#checkUpdate"); await textIncludes(page,"#updateStatus","Try again");
+  reply={available:false,latest:"1.4.0"}; await page.click("#checkUpdate"); await textIncludes(page,"#updateStatus","up to date");
 });
 
 test("encrypted private drafts survive idle lock, immediate native lock and reload", async t => {

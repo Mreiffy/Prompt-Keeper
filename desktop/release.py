@@ -1,0 +1,135 @@
+"""Build self-contained downloads. Run the macOS target on a Mac with Xcode tools."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tarfile
+import tempfile
+import time
+from urllib.request import Request, urlopen
+from zipfile import ZIP_DEFLATED, ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+NODE = "22.23.5"
+CHECKSUMS = {
+    "darwin-arm64.tar.gz": "e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d",
+    "darwin-x64.tar.gz": "c53383238206b9ae4db23c5d8a63645e2e753bec8ab51a49cc81939aa64e9422",
+    "win-x64.zip": "4a191082e9706866830379d577d2cc8a50c776fcd9436a8d061b063ed0d9a0e3",
+}
+
+
+def runtime(platform, target, scratch):
+    name = f"node-v{NODE}-{platform}"
+    archive = scratch / name
+    with urlopen(f"https://nodejs.org/dist/v{NODE}/{name}", timeout=90) as source, archive.open("wb") as out:
+        shutil.copyfileobj(source, out)
+    with archive.open("rb") as source:
+        digest = hashlib.sha256()
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+        if digest.hexdigest() != CHECKSUMS[platform]:
+            raise ValueError(f"Node.js checksum mismatch for {name}")
+    target.mkdir(parents=True)
+    if platform.endswith(".zip"):
+        with ZipFile(archive) as files:
+            folder = name.removesuffix(".zip")
+            for filename in ("node.exe", "LICENSE"):
+                with files.open(f"{folder}/{filename}") as source, (target / filename).open("wb") as out:
+                    shutil.copyfileobj(source, out)
+    else:
+        with tarfile.open(archive) as files:
+            folder = name.removesuffix(".tar.gz")
+            for filename in ("bin/node", "LICENSE"):
+                with files.extractfile(f"{folder}/{filename}") as source, (target / Path(filename).name).open("wb") as out:
+                    shutil.copyfileobj(source, out)
+        (target / "node").chmod(0o755)
+
+
+def zip_folder(source, archive, prefix=""):
+    with ZipFile(archive, "w", compression=ZIP_DEFLATED) as output:
+        for file in sorted(source.rglob("*")):
+            if file.is_file():
+                output.write(file, Path(prefix) / file.relative_to(source))
+
+
+def smoke(command, tmp):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    env = {**os.environ, "PORT": str(port), "PROMPT_KEEPER_HOST": "127.0.0.1", "PROMPT_KEEPER_DATA_DIR": str(tmp / "smoke-data")}
+    process = subprocess.Popen(command, env=env)
+    try:
+        base = f"http://127.0.0.1:{port}"
+        for attempt in range(100):
+            try:
+                with urlopen(base + "/api/state", timeout=2) as response:
+                    state = json.load(response)
+                break
+            except OSError:
+                if process.poll() is not None or attempt == 99:
+                    raise
+                time.sleep(0.1)
+        expected = json.loads((ROOT / "package.json").read_text())
+        assert state["meta"]["release"] == {"version": expected["version"], "build": expected["buildNumber"]}
+        assert any(p["title"] == "Reconnect Desktop Commander" for p in state["store"]["prompts"])
+        if state["meta"]["canQuit"]:
+            request = Request(base + "/api/quit", data=b"{}", headers={"Content-Type":"application/json",
+                              "X-Prompt-Keeper-Token":state["meta"]["sessionToken"]})
+            with urlopen(request, timeout=5) as response:
+                assert json.load(response)["closed"]
+            assert process.wait(timeout=12) == 0
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=12)
+
+
+def windows(tmp, out):
+    folder = tmp / "Prompt Keeper"
+    folder.mkdir()
+    runtime("win-x64.zip", folder / "runtime", tmp)
+    for asset in (ROOT / "desktop/web-files.txt").read_text().splitlines():
+        dest = folder / "app" / asset
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / asset, dest)
+    shutil.copytree(ROOT / "extension", folder / "Browser Extension")
+    launcher = folder / "Prompt Keeper.exe"
+    subprocess.run(["go", "build", "-trimpath", "-ldflags", "-s -w -H windowsgui", "-o", str(launcher),
+                    str(ROOT / "desktop/windows-launcher.go")], check=True,
+                   env={**os.environ, "GOOS":"windows", "GOARCH":"amd64", "CGO_ENABLED":"0"})
+    if os.name == "nt":
+        smoke([str(launcher), "--no-browser"], tmp)
+    zip_folder(folder, out / "Prompt-Keeper-Windows-x64.zip", folder.name)
+
+
+def macos(tmp, out):
+    runtime("darwin-arm64.tar.gz", tmp / "arm64", tmp)
+    runtime("darwin-x64.tar.gz", tmp / "x64", tmp)
+    subprocess.run(["lipo", "-create", tmp / "arm64/node", tmp / "x64/node", "-output", tmp / "node"], check=True)
+    shutil.copyfile(tmp / "arm64/LICENSE", tmp / "LICENSE")
+    subprocess.run(["zsh", ROOT / "desktop/package-macos.zsh", tmp / "mac"], check=True,
+                   env={**os.environ, "PROMPT_KEEPER_BUNDLED_NODE": str(tmp / "node"), "PROMPT_KEEPER_UNIVERSAL":"1"})
+    bundle = tmp / "mac/Prompt Keeper.app"
+    resources = bundle / "Contents/Resources"
+    for binary in (bundle / "Contents/MacOS/Prompt Keeper", resources / "runtime/node"):
+        subprocess.run(["lipo", "-verify_arch", "arm64", "x86_64", binary], check=True)
+    smoke([resources / "runtime/node", resources / "prompt-keeper/server.mjs"], tmp)
+    subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", bundle,
+                    out / "Prompt-Keeper-macOS-universal.zip"], check=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target", choices=["macos", "windows", "extension"])
+    parser.add_argument("--output", type=Path, default=ROOT / "build/release")
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as temp:
+        if args.target == "extension":
+            zip_folder(ROOT / "extension", args.output / "Prompt-Keeper-Browser-Extension.zip")
+        else:
+            {"macos":macos, "windows":windows}[args.target](Path(temp), args.output)

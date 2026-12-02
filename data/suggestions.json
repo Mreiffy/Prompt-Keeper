@@ -39,6 +39,15 @@
       "content": "Read my draft as {{reader}}. What would you need to understand or do after reading it, and where would you have to guess? Rewrite it so the main point comes first and any request is easy to act on. Keep my voice, numbers, and commitments intact. Use details already in the draft to resolve ambiguity. Return the finished draft first, then flag any fact only I can supply."
     },
     {
+      "id": "reconnect-desktop-commander",
+      "title": "Reconnect Desktop Commander",
+      "collection": "Terminal commands",
+      "tags": ["terminal", "desktop-commander"],
+      "starter": true,
+      "why": "Paste into Terminal on Mac or Linux. Keep the window open when it says Device ready. In Windows PowerShell use npx.cmd if npx is unavailable.",
+      "content": "npx @wonderwhy-er/desktop-commander@latest remote"
+    },
+    {
       "id": "deep-root-cause",
       "title": "Deep root cause investigator",
       "collection": "Debugging",
