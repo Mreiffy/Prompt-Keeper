@@ -6,7 +6,7 @@ A local library for reusable prompts and terminal commands. Find a prompt, fill 
 
 Download the [latest release](https://github.com/Mreiffy/Prompt-Keeper/releases/latest). On **macOS**, unzip the universal app and open **Prompt Keeper.app**. On **Windows x64**, extract the entire ZIP to a folder you’ll keep and open **Prompt Keeper.exe**. Both downloads include Node.js. The Mac app is ad-hoc signed and the Windows launcher is unsigned.
 
-Open **Workspace settings → Check for updates** to see the installed version and compare it with the latest release. The Windows download keeps your library in `%LOCALAPPDATA%\Prompt Keeper\data`. Choose **Quit Prompt Keeper** in Settings before replacing that download. When moving from a source checkout to the Windows download, export your regular library and encrypted vault from the old copy and import them into the new one.
+The bottom-right corner shows the installed version. Open **Workspace settings → Check for updates** to compare it with the latest release. The Windows download keeps your library in `%LOCALAPPDATA%\Prompt Keeper\data`. Choose **Quit Prompt Keeper** in Settings before replacing that download. When moving from a source checkout to the Windows download, export your regular library and encrypted vault from the old copy and import them into the new one.
 
 To run from source on **Linux, macOS, or Windows**, install Node.js 22.13 or newer, clone or download this repository, and run `npm start -- --open` in its folder. On Windows you can also double-click **desktop/Start Prompt Keeper.cmd**. Use `npm start` for a terminal-only launch.
 

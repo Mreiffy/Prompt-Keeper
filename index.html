@@ -29,7 +29,6 @@
         <div class="nav-caption">Workspace</div><nav class="filter-list" aria-label="Prompt views"><div id="viewFilters"></div><button id="privatePromptsBtn" class="filter-btn" type="button"><span class="filter-label"><i data-lucide="lock-keyhole"></i>Private prompts</span></button></nav>
         <details id="packFilterGroup" class="filter-group" open><summary><span>Collections</span><span id="packFilterSummary" class="filter-summary-count"></span><i data-lucide="chevron-down"></i></summary><div class="filter-group-actions"><button id="clearCollectionBtn" class="mini-btn" type="button">Show all</button></div><div id="collectionFilters" class="tag-list"></div></details>
         <details id="tagFilterGroup" class="filter-group"><summary><span>Tags</span><span id="tagFilterSummary" class="filter-summary-count"></span><i data-lucide="chevron-down"></i></summary><div class="filter-group-actions"><button id="clearTagsBtn" class="mini-btn" type="button">Clear tags</button></div><div id="tagFilters" class="tag-list"></div></details>
-        <div class="sidebar-footer"><span class="storage-dot"></span><span>Stored on this device</span><i data-lucide="lock-keyhole"></i></div>
       </aside>
       <section class="library-panel" aria-label="Prompt library">
         <div class="library-toolbar">
@@ -38,7 +37,7 @@
           <div class="list-controls"><label id="listContext" for="sortSelect">Sort by</label><select id="sortSelect" class="select-input" aria-label="Sort prompts"><option value="smart">Recommended</option><option value="updated">Last updated</option><option value="title">Name A-Z</option><option value="used">Most used</option><option value="created">Newest first</option></select></div>
           <div class="search-context"><span id="activeFilters" hidden></span><button id="resetFiltersBtn" class="mini-btn" type="button" hidden>Clear</button></div>
         </div>
-        <div id="promptList" class="prompt-list" aria-label="Prompts"></div><div class="library-footer"><i data-lucide="archive"></i><span id="libraryTotal"></span></div>
+        <div id="promptList" class="prompt-list" aria-label="Prompts"></div>
       </section>
       <section class="detail-panel" aria-label="Prompt workspace">
         <button id="backToLibraryBtn" class="back-button" type="button"><i data-lucide="arrow-left"></i><span>All prompts</span></button>
@@ -78,6 +77,11 @@
         </div>
       </section>
     </main>
+    <footer id="appFooter" class="app-footer">
+      <span class="footer-storage"><span class="storage-dot"></span>Stored on this device</span>
+      <span class="footer-count"><i data-lucide="archive" aria-hidden="true"></i><span id="libraryTotal"></span></span>
+      <span id="appVersion"></span>
+    </footer>
   </div>
   <dialog id="vaultDialog" aria-labelledby="vaultHeading">
     <div class="dialog-heading">
@@ -192,7 +196,7 @@
     </div>
     <div class="settings-row"><div><h3>Storage</h3><p>Private, on this device</p></div><span class="status-badge"><span class="storage-dot"></span>Local</span></div><div class="settings-row"><div><h3>Regular prompt backups</h3><p id="settingsLibraryCount"></p></div><div class="inline-actions"><button id="openBackupsBtn" class="btn ghost small"><i data-lucide="history"></i>Backups</button><button id="importBtn" class="btn ghost small"><i data-lucide="upload"></i>Import</button><button id="exportBtn" class="btn ghost small"><i data-lucide="download"></i>Export</button></div></div><input id="importFile" type="file" accept="application/json,.json" hidden /><div class="settings-row"><div><h3>Chat integrations</h3><p>Use regular prompts in browser chats and agents.</p></div><button id="chatSettings" class="btn small" type="button">Set up chat</button></div>
     <div class="settings-row"><div><h3>Local tools</h3><p id="settingsTools"></p></div><i data-lucide="terminal"></i></div>
-    <div class="settings-row"><div><h3>About Prompt Keeper</h3><p id="installedVersion"></p></div><button id="checkUpdate" class="btn small" type="button">Check for updates</button></div>
+    <div class="settings-row"><div><h3>About Prompt Keeper</h3><p id="installedVersion">Version unavailable</p></div><button id="checkUpdate" class="btn small" type="button">Check for updates</button></div>
     <div class="release-result" hidden><span id="updateStatus" role="status"></span> <a href="https://github.com/Mreiffy/Prompt-Keeper/releases/latest" target="_blank" rel="noreferrer">View release</a></div>
     <button id="quitDesktop" class="mini-btn" type="button" hidden>Quit Prompt Keeper</button>
   </div></dialog>

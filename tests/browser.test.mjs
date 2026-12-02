@@ -867,15 +867,44 @@ test("chat handoff focuses the first unfinished input and small settings keep ev
   }), true);
 });
 
+test("the installed version stays in the bottom-right corner across views and during library recovery", async t => {
+  const { page, server } = await setup(t);
+  const { version, build } = (await server.state()).meta.release;
+  const label = page.locator("#appVersion");
+  async function checkCorner() {
+    await textIncludes(page, "#appVersion", `Version ${version}`);
+    assert.equal(await label.innerText(), `Version ${version}`);
+    assert.equal(await label.getAttribute("title"), `Version ${version} (build ${build})`);
+    const box = await label.boundingBox(), size = page.viewportSize();
+    assert.ok(box && box.height > 0);
+    const right = size.width - box.x - box.width, bottom = size.height - box.y - box.height;
+    assert.ok(right >= 0 && right <= 24 && bottom >= 0 && bottom <= 20, `Version inset: ${right}, ${bottom}`);
+  }
+  await checkCorner();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await checkCorner();
+  await page.locator('[data-prompt-id="one"] .card-select').click();
+  await page.click("#editToggleBtn"); await page.click("#focusBtn");
+  await checkCorner();
+  await page.goto(server.base + "/?launcher=1");
+  await page.locator("#launcherDialog[open]").waitFor(); await checkCorner();
+  await page.locator('[data-launcher-id="one"]').click(); await checkCorner();
+  await page.route("**/api/state", route => route.fulfill({ status:503, json:{} }));
+  await page.goto(server.base);
+  await page.locator("#recoveryBanner").waitFor(); await checkCorner();
+});
+
 test("settings reports installed release, available updates and an offline retry", async t => {
-  const { page } = await setup(t);
+  const { page, server } = await setup(t);
+  const { version, build } = (await server.state()).meta.release;
   await page.click("#settingsBtn");
-  assert.match(await page.locator("#installedVersion").innerText(), /Version \d+\.\d+\.\d+ \(build \d+\)/);
+  assert.equal(await page.locator("#installedVersion").innerText(), `Version ${version} (build ${build})`);
   let reply = {latest:"99.0.0",available:true};
   await page.route("**/api/update", route=> reply ? route.fulfill({json:reply}) : route.abort());
   await page.click("#checkUpdate"); await textIncludes(page,"#updateStatus","99.0.0");
+  assert.equal(await page.locator("#appVersion").textContent(), `Version ${version}`);
   reply=null; await page.click("#checkUpdate"); await textIncludes(page,"#updateStatus","Try again");
-  reply={available:false,latest:"1.4.0"}; await page.click("#checkUpdate"); await textIncludes(page,"#updateStatus","up to date");
+  reply={available:false,latest:version}; await page.click("#checkUpdate"); await textIncludes(page,"#updateStatus","up to date");
 });
 
 test("encrypted private drafts survive idle lock, immediate native lock and reload", async t => {

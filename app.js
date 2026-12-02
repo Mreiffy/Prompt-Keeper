@@ -145,7 +145,21 @@ const state = {
 
 const DRAFT_KEY = `promptKeeper.draft.${crypto.randomUUID()}`;
 const LAUNCHER_MODE = new URLSearchParams(location.search).get("launcher") === "1";
-if (LAUNCHER_MODE) document.body.classList.add("launcher-mode");
+if (LAUNCHER_MODE) {
+  document.body.classList.add("launcher-mode");
+  $("#launcherDialog").append($("#appFooter"));
+}
+
+function setWorkspaceMeta(meta) {
+  state.meta = meta || {};
+  const release = state.meta.release;
+  if (!release?.version) return;
+  const version = `Version ${release.version}`;
+  const details = `${version} (build ${release.build})`;
+  $("#appVersion").textContent = version;
+  $("#appVersion").title = details;
+  $("#installedVersion").textContent = details;
+}
 
 function icon(name, className = "") {
   return `<i data-lucide="${name}"${className ? ` class="${className}"` : ""}></i>`;
@@ -735,7 +749,8 @@ async function refreshLauncher({ force = false } = {}) {
     if (!response.ok) throw new Error("Refresh failed");
     const payload = await response.json();
     state.prompts = payload.store.prompts; state.basePrompts = structuredClone(payload.store.prompts);
-    state.serverRevision = payload.revision; state.meta = payload.meta;
+    state.serverRevision = payload.revision;
+    setWorkspaceMeta(payload.meta);
     renderLauncherResults();
   } catch { $("#launcherStatus").textContent = "Could not refresh. Showing the last loaded library."; }
 }
@@ -931,7 +946,7 @@ async function saveStore() {
       state.prompts = merged.prompts;
       state.basePrompts = structuredClone(latest.store.prompts);
       state.serverRevision = latest.revision;
-      state.meta = latest.meta;
+      setWorkspaceMeta(latest.meta);
       succeeded = true;
       state.saveRevision += 1;
       persistDraft();
@@ -984,7 +999,7 @@ async function loadStore() {
   $("#quickLaunchBtn").disabled = false;
   $("#launcherSearch").disabled = false;
   state.suggestions = suggestions;
-  state.meta = payload.meta || {};
+  setWorkspaceMeta(payload.meta);
   if (state.meta.backupWarning) showToast(state.meta.backupWarning);
   state.cwd = localStorage.getItem("promptKeeper.cwd") || state.meta.defaultCwd || "";
   state.sort = localStorage.getItem("promptKeeper.sort") || "smart";
@@ -2079,8 +2094,6 @@ $("#mobileFiltersBtn").addEventListener("click", (event) => {
 });
 els.emptyNewBtn.addEventListener("click", createPrompt);
 els.settingsBtn.addEventListener("click", () => {
-  const release = state.meta.release;
-  $("#installedVersion").textContent = release ? `Version ${release.version} (build ${release.build})` : "Version unavailable";
   $("#quitDesktop").hidden = !state.meta.canQuit;
   els.settingsLibraryCount.textContent = `${state.prompts.length} regular prompts, including Trash and history. Back up the vault in Private prompts.`;
   els.settingsTools.textContent = [state.meta.tools?.codexExec ? "Codex available" : "Codex not found", state.meta.tools?.claudePrint ? "Claude available" : "Claude not found"].join(" / ");
@@ -2237,7 +2250,7 @@ els.recoverDraftBtn.addEventListener("click", async () => {
     state.prompts = [...copies, ...merged.prompts];
     state.basePrompts = structuredClone(latest.store.prompts);
     state.serverRevision = latest.revision;
-    state.meta = latest.meta;
+    setWorkspaceMeta(latest.meta);
     state.selectedId = copies[0]?.id || draft.selectedId || state.selectedId;
     state.recoveryDraft = null;
     state.saveBlocked = false;
@@ -2625,6 +2638,11 @@ window.addEventListener("keydown", (event) => {
 });
 
 function showLoadError(error) {
+  if (!state.meta.release) {
+    fetch("/api/health").then(response => response.ok ? response.json() : null).then(health => {
+      if (health?.release && !state.meta.release) setWorkspaceMeta({ ...state.meta, release: health.release });
+    }).catch(() => {});
+  }
   setSaveState("Load failed");
   els.retrySaveBtn.hidden = false;
   els.newPromptBtn.disabled = true;
