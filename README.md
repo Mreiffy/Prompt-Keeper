@@ -1,5 +1,7 @@
 # Prompt Keeper
 
+[![Latest stable release of Prompt Keeper](https://img.shields.io/github/v/release/Mreiffy/Prompt-Keeper?label=Latest%20release)](https://github.com/Mreiffy/Prompt-Keeper/releases/latest)
+
 A local library for reusable prompts and terminal commands. Find a prompt, fill in its inputs, and copy it anywhere. Your library stays on your computer.
 
 ## Getting started
