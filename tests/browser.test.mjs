@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { mkdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import path from "node:path";
-import { tmpdir } from "node:os";
+import { EOL, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { mutationHeaders, startTestServer } from "./helpers.mjs";
 
@@ -805,17 +805,18 @@ test("terminal commands are saved and copied literally in the library and launch
   await page.click("#newPromptBtn");
   assert.equal(await page.inputValue("#captureType"),"command");
   const command = "  printf '%s\\n' '[A-Z]' '{{.Names}}'\n";
+  const clipboardCommand = command.replaceAll("\n", EOL);
   await page.fill("#captureTitle","Print literal examples"); await page.fill("#captureContent",command);
   await page.click("#captureSave"); await saved(page);
   assert.equal((await server.state()).store.prompts.find(p=>p.title==="Print literal examples").content, command);
   assert.equal(await page.locator("#variableSection").isHidden(),true);
   assert.equal(await page.locator("#toolsPanel").isHidden(),true);
   await page.getByRole("button",{name:"Copy command",exact:true}).click();
-  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),command);
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),clipboardCommand);
   await page.reload(); await page.click("#quickLaunchBtn"); await page.fill("#launcherSearch","Print literal examples");
   await page.locator("#launcherResults [role=option]").first().click();
   assert.equal(await page.locator("#launcherVariables input").count(),0);
-  await page.click("#launcherCopyBtn"); assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),command);
+  await page.click("#launcherCopyBtn"); assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),clipboardCommand);
 });
 
 test("settings reports installed release, available updates and an offline retry", async t => {
