@@ -20,7 +20,7 @@ function library() {
   let db;
   try {
     db = new DatabaseSync(path.join(directory, "library.sqlite"), { readOnly: true });
-    const rows = db.prepare("SELECT id, json_extract(payload,'$.title') AS title, json_extract(payload,'$.content') AS content, json_extract(payload,'$.collection') AS collection, json_extract(payload,'$.tags') AS tags FROM prompts WHERE coalesce(json_extract(payload,'$.deletedAt'),'')='' ORDER BY title COLLATE NOCASE, id").all();
+    const rows = db.prepare("SELECT id, json_extract(payload,'$.title') AS title, json_extract(payload,'$.content') AS content, json_extract(payload,'$.kind') AS kind, json_extract(payload,'$.collection') AS collection, json_extract(payload,'$.tags') AS tags FROM prompts WHERE coalesce(json_extract(payload,'$.deletedAt'),'')='' ORDER BY title COLLATE NOCASE, id").all();
     return rows.map(row => {
       const slug = row.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 70) || "prompt";
       const name = slug + "-" + createHash("sha256").update(row.id).digest("hex").slice(0, 12);

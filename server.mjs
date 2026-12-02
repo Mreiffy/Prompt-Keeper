@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LibraryStorage } from "./storage.mjs";
 import { checkForUpdate, installedRelease } from "./release.mjs";
+import { isCommand } from "./template.js";
 import { readVault, validVault, writeVault } from "./vault-store.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -162,6 +163,7 @@ function normalizePrompt(raw, index = 0) {
     title: cleanString(raw?.title, "Untitled prompt").trim().slice(0, 180) || "Untitled prompt",
     content: cleanString(raw?.content).slice(0, 200_000),
     collection: inferCollection(raw, tags),
+    ...(raw?.kind === "command" ? { kind: "command" } : {}),
     tags,
     notes: cleanString(raw?.notes).slice(0, 20_000),
     favorite: Boolean(raw?.favorite),
@@ -221,6 +223,7 @@ function writeStore(store, expectedRevision) {
   for (const prompt of normalized.prompts) {
     const previous = priorById.get(prompt.id);
     if (!previous) continue;
+    if (isCommand(previous) && !isCommand(prompt)) prompt.kind = "command";
     const changed = fields.some((key) => JSON.stringify(prompt[key]) !== JSON.stringify(previous[key]));
     prompt.createdAt = previous.createdAt;
     prompt.updatedAt = changed ? nowIso() : previous.updatedAt;

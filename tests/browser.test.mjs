@@ -813,10 +813,58 @@ test("terminal commands are saved and copied literally in the library and launch
   assert.equal(await page.locator("#toolsPanel").isHidden(),true);
   await page.getByRole("button",{name:"Copy command",exact:true}).click();
   assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),clipboardCommand);
+  await page.click("#editToggleBtn"); await page.fill("#collectionInput", "Maintenance");
+  await page.click("#useModeBtn"); await saved(page);
+  assert.equal(await page.locator("#useTitle").innerText(), "Print literal examples");
+  assert.equal(await page.locator("#variableSection").isVisible(), false);
+  assert.equal((await server.state()).store.prompts.find(p => p.title === "Print literal examples").kind, "command");
   await page.reload(); await page.click("#quickLaunchBtn"); await page.fill("#launcherSearch","Print literal examples");
   await page.locator("#launcherResults [role=option]").first().click();
   assert.equal(await page.locator("#launcherVariables input").count(),0);
   await page.click("#launcherCopyBtn"); assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),clipboardCommand);
+});
+
+test("clearing a scoped search and opening a launcher result keep the intended item in view", async t => {
+  const { page } = await setup(t);
+  await page.click('[data-view="commands"]');
+  await page.fill("#searchInput", "missing item"); await textIncludes(page, "#promptList", "No matching commands");
+  await page.click('[data-empty-action="clear"]');
+  assert.equal(await page.locator("#listTitle").innerText(), "Terminal commands");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "searchInput");
+  await page.click('[data-view="favorites"]'); await page.fill("#searchInput", "missing item");
+  await textIncludes(page, "#promptList", "No matching prompts"); await page.click("#resetFiltersBtn");
+  assert.equal(await page.locator("#listTitle").innerText(), "Favorites");
+  await page.click("#quickLaunchBtn"); await page.fill("#launcherSearch", "A clear explanation");
+  await page.locator('[data-launcher-id="two"]').click(); await page.click("#launcherLibraryBtn");
+  assert.equal(await page.locator("#useTitle").innerText(), "A clear explanation");
+  await page.click('[data-view="foundry"]');
+  await page.evaluate(() => navigator.clipboard.writeText("clipboard before shortcut"));
+  await page.keyboard.press("Control+Enter");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "clipboard before shortcut");
+  await page.goto(new URL("/?launcher=1", page.url()).href);
+  await page.fill("#launcherSearch", "Company brief"); await page.locator('[data-launcher-id="one"]').click();
+  await page.click("#launcherLibraryBtn"); await page.locator("#useTitle").waitFor();
+  assert.equal(await page.locator("#useTitle").innerText(), "Company brief");
+});
+
+test("chat handoff focuses the first unfinished input and small settings keep every backup action inside the dialog", async t => {
+  const { page } = await setup(t);
+  await page.fill('[data-var="company"]', "Acme");
+  await page.click("#useInChat"); await page.click("#copyOpenChat");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.var), "audience");
+  assert.equal(await page.inputValue('[data-var="company"]'), "Acme");
+  await page.click("#editToggleBtn"); await page.fill("#contentInput", ""); await page.click("#useModeBtn");
+  await textIncludes(page, "#missingInputs", "Add prompt text in Edit");
+  assert.equal(await page.locator("#useInChat").isDisabled(), true);
+  await page.setViewportSize({width:320,height:640}); await page.click("#settingsBtn");
+  assert.equal(await page.locator("#settingsDialog").evaluate(dialog => {
+    const group = dialog.querySelector("#openBackupsBtn").parentElement;
+    const bounds = group.getBoundingClientRect();
+    return dialog.scrollWidth === dialog.clientWidth && [...group.children].every(button => {
+      const r = button.getBoundingClientRect();
+      return r.left >= bounds.left - 1 && r.right <= bounds.right + 1 && r.height >= 32;
+    });
+  }), true);
 });
 
 test("settings reports installed release, available updates and an offline retry", async t => {

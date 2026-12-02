@@ -1,3 +1,5 @@
+const pendingPickers = new Map();
+
 async function openPicker(tab) {
   if (!tab.id || !/^https?:\/\//.test(tab.url || "")) {
     await chrome.tabs.create({ url: chrome.runtime.getURL("options.html#chat") });
@@ -10,12 +12,13 @@ async function openPicker(tab) {
     if (!response.ok || (await response.json()).mode !== "private-desktop") throw new Error("Prompt Keeper is unavailable");
   }
   catch { await chrome.tabs.create({ url: chrome.runtime.getURL("options.html#offline") }); return; }
-  const picker = await chrome.windows.create({ url: "about:blank", type: "popup", width: 640, height: 560, focused: true });
-  const pickerTab = picker.tabs[0].id;
-  const token = crypto.randomUUID();
-  const url = base + "/?launcher=1&insert=" + token;
-  await chrome.storage.session.set({ ["picker-" + pickerTab]: { target: tab.id, origin: new URL(tab.url).origin, url } });
-  await chrome.tabs.update(pickerTab, { url });
+  const url = base + "/?launcher=1&insert=" + crypto.randomUUID();
+  const pairing = chrome.windows.create({ url, type: "popup", width: 640, height: 560, focused: true }).then(picker =>
+    chrome.storage.session.set({ ["picker-" + picker.tabs[0].id]: { target: tab.id, origin: new URL(tab.url).origin, url } })
+  );
+  pendingPickers.set(url, pairing);
+  try { await pairing; }
+  finally { pendingPickers.delete(url); }
 }
 chrome.action.onClicked.addListener(tab => { openPicker(tab).catch(() => chrome.tabs.create({ url: chrome.runtime.getURL("options.html#offline") })); });
 chrome.tabs.onRemoved.addListener(id => { chrome.storage.session.remove("picker-" + id); });
@@ -45,6 +48,8 @@ function insertIntoComposer(text, expectedOrigin) {
 
 async function handle(message, sender) {
   if (sender.frameId !== 0 || !sender.tab) return false;
+  // A fast-loading picker can ask for its pairing before windows.create resolves.
+  if (pendingPickers.has(sender.url)) await pendingPickers.get(sender.url);
   const key = "picker-" + sender.tab.id;
   const pair = (await chrome.storage.session.get(key))[key];
   if (!pair || sender.url !== pair.url) return false;

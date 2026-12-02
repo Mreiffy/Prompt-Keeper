@@ -29,6 +29,11 @@ test("the copied MCP configuration runs read-only prompt discovery, rendering, a
   state.store.prompts.push({ id: "three", title: "Print literally", collection: "Terminal commands", content: command });
   const save = await fetch(server.base + "/api/state", { method: "PUT", headers: mutationHeaders(state), body: JSON.stringify(state.store) });
   assert.equal(save.status, 200);
+  const saved = await server.state();
+  const moved = { ...saved.store.prompts.find(p => p.id === "three"), collection: "Maintenance" };
+  const change = await fetch(server.base + "/api/state", {method:"PUT", headers:mutationHeaders(saved), body:JSON.stringify({changes:[moved]})});
+  assert.equal(change.status, 200);
+  assert.equal((await server.state()).store.prompts.find(p => p.id === "three").kind, "command");
   const config = (await (await fetch(server.base + "/api/mcp-config")).json()).mcpServers["prompt-keeper"];
   assert.deepEqual(config.args, [path.join(appDirectory, "mcp.mjs")]);
   const call = messages => {

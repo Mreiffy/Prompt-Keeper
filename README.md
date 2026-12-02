@@ -36,7 +36,7 @@ Titles and text are encrypted with AES-256-GCM before being sent to the local se
 
 ## Library
 
-Choose **Terminal commands → New command** to save a command. Use **Copy command** to paste it into your own terminal. Commands keep their literal text, including shell brackets and double braces. New libraries include **Reconnect Desktop Commander**. In an existing library, add it from the empty Commands view or Discover.
+Choose **Terminal commands → New command** to save a command. Use **Copy command** to paste it into your own terminal. You can file a command in any collection and still find it under **Terminal commands**. Copying preserves shell brackets, double braces, and line breaks. Library notes appear below the command preview. New libraries include **Reconnect Desktop Commander**. In an existing library, add it from the empty Commands view or Discover.
 
 - New libraries include four prompts in **Essentials**. Use them to deepen a task, weigh a decision, check a claim, or rewrite a draft for its reader. In an existing library, search **Discover** for “Essentials” and add the ones you want.
 - Choose a prompt, fill its blanks, and copy the finished text.

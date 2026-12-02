@@ -31,9 +31,13 @@ test("the browser extension inserts a filled prompt into the selected draft with
   for (const selector of ["textarea", "[contenteditable]"]) {
     await page.focus(selector);
     await page.keyboard.press("End");
-    const opened = context.waitForEvent("page");
-    await worker.evaluate(async url => { const [tab] = await chrome.tabs.query({ url }); await openPicker(tab); }, page.url());
-    const picker = await opened;
+    const [picker] = await Promise.all([
+      context.waitForEvent("page", { timeout: 15000 }),
+      worker.evaluate(async url => {
+        const [tab] = await chrome.tabs.query({ url });
+        await openPicker(tab);
+      }, page.url()),
+    ]);
     await picker.waitForURL(url => url.protocol !== "about:", { waitUntil: "commit", timeout: 15000 });
     const destination = new URL(picker.url());
     assert.equal(destination.origin, server.base, `Extension opened ${destination.pathname}${destination.hash}`);

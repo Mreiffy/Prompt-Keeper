@@ -1,6 +1,6 @@
 export const commandCollection = "Terminal commands";
 export function isCommand(item) {
-  return typeof item?.collection === "string" && item.collection.trim().toLowerCase() === commandCollection.toLowerCase();
+  return item?.kind === "command" || (typeof item?.collection === "string" && item.collection.trim().toLowerCase() === commandCollection.toLowerCase());
 }
 export function itemVariables(item) { return isCommand(item) ? [] : extractVariables(item?.content || ""); }
 export function itemText(item, values, trim = false) {
