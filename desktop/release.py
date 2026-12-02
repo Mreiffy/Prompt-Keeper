@@ -116,7 +116,9 @@ def macos(tmp, out):
     bundle = tmp / "mac/Prompt Keeper.app"
     resources = bundle / "Contents/Resources"
     for binary in (bundle / "Contents/MacOS/Prompt Keeper", resources / "runtime/node"):
-        subprocess.run(["lipo", "-verify_arch", "arm64", "x86_64", binary], check=True)
+        architectures = subprocess.check_output(["lipo", "-archs", binary], text=True).split()
+        if set(architectures) != {"arm64", "x86_64"}:
+            raise ValueError(f"Expected Apple silicon and Intel in {binary.name}, found {architectures}")
     smoke([resources / "runtime/node", resources / "prompt-keeper/server.mjs"], tmp)
     subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", bundle,
                     out / "Prompt-Keeper-macOS-universal.zip"], check=True)
