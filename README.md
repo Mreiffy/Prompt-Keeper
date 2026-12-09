@@ -2,7 +2,7 @@
 
 [![Latest stable release of Prompt Keeper](https://img.shields.io/github/v/release/Mreiffy/Prompt-Keeper?label=Latest%20release)](https://github.com/Mreiffy/Prompt-Keeper/releases/latest)
 
-A local library for reusable prompts and terminal commands. Find a prompt, fill in its inputs, and copy it anywhere. Your library stays on your computer.
+A local library for reusable prompts and terminal commands, with optional shared banks for friends and teammates. Find a prompt, fill in its inputs, and copy it anywhere. Your personal library stays on your computer.
 
 ## Getting started
 
@@ -15,6 +15,17 @@ To run from source on **Linux, macOS, or Windows**, install Node.js 22.13 or new
 On macOS, `npm run build:mac` builds **build/Prompt Keeper.app** with Xcode Command Line Tools. The native app includes a floating launcher, a global shortcut, and a monochrome terminal logo in the menu bar.
 
 Choose **Workspace settings → Appearance** for Day, Dark, or System. System follows your device as its appearance changes. Each browser profile and the Mac app remember their own choice.
+
+## Shared banks
+
+Open **Shared banks → Get connection code**. Sign in with ChatGPT in your browser, choose the name your teammates will see, and paste the ten-minute connection code back into the app. Use the same account to reconnect on another computer.
+
+- **Start a bank.** Choose **New bank**, give it a name, then choose **Invite people → Create invitation code**. Send that code to one person. They can join through **Shared banks → Use invitation code**. Invitation codes are single-use and expire after seven days.
+- **Keep a list of teammates.** Use **People → Invite a person** to connect before sharing a bank. Once connected, invite them by name from any bank you own. They can accept or decline in **Shared banks**.
+- **Share a prompt or command.** Open a regular library item’s **Prompt actions → Share to bank**, choose a bank, review the title and text, and choose **Add to bank**. You can also write directly in a bank. Members can fill inputs, copy, edit, and save a personal copy. When two people edit the same revision, the second writer can keep their draft as a separate prompt.
+- **Manage access.** The bank owner can cancel invitations and remove members under **Members**. Members can leave at any time. Personal copies already saved by a member stay in their library.
+
+Shared banks store published titles, text, display names, and memberships on the sharing service. Library notes, usage, revision history, and encrypted vault entries stay on your device. Shared prompts become available to your local launcher and MCP clients when you choose **Save to my library**.
 
 ## Use prompts in chat
 
@@ -74,7 +85,7 @@ Run `node server.mjs`, then open http://127.0.0.1:5179. `PORT` or `PROMPT_KEEPER
 - Saved revision records cannot be overwritten or omitted by an incomplete client. Legacy revisions without an original edit timestamp retain their recorded save date; unknown dates are not fabricated.
 - The server binds only to loopback. It checks request Host/Origin, requires an in-memory mutation token, validates payloads, and serves only an explicit public asset list. Prompt data and server source are not static public files.
 - Icons are vendored from Lucide 0.468.0; revision comparisons use vendored jsdiff 9.0.0, with licenses included. No third-party script or font is fetched at runtime.
-- This is intentionally not an internet-facing or multi-user SaaS. The native AppKit/WebKit shell is a local build, not a notarized distribution. Its clipboard bridge accepts only the app's own loopback origin and never loads external content with access to that bridge. CLI accounts and provider behavior must be configured separately.
+- The desktop server listens on loopback. Optional collaboration uses a separate HTTPS service with per-bank membership and revocable device credentials. The native AppKit/WebKit shell is locally signed. Its clipboard bridge accepts only the app’s own loopback origin. CLI accounts and provider behavior must be configured separately.
 
 ## Native Desktop Build
 

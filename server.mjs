@@ -4,6 +4,7 @@ import { accessSync, constants, existsSync, readFileSync, statSync } from "node:
 import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { sharedBanksClient } from "./shared-client.mjs";
 import { LibraryStorage } from "./storage.mjs";
 import { checkForUpdate, installedRelease } from "./release.mjs";
 import { isCommand } from "./template.js";
@@ -41,7 +42,7 @@ const SECURITY_HEADERS = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
   "Cache-Control": "no-store",
 };
-const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/appearance.js", "/template.js", "/vault.js", "/vault-crypto.js", "/vault-format.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
+const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/appearance.js", "/template.js", "/vault.js", "/shared.js", "/vault-crypto.js", "/vault-format.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -191,6 +192,7 @@ function normalizeStore(raw) {
   };
 }
 
+const sharedRequest = sharedBanksClient(DATA_DIR);
 const storage = new LibraryStorage(DATA_DIR, { normalize: normalizeStore, starter: starterStore });
 function readStoreRecord() {
   try {
@@ -400,6 +402,15 @@ async function handleApi(req, res, url) {
     if (req.method !== "GET") {
       if (req.headers["x-prompt-keeper-token"] !== SESSION_TOKEN) throw new HttpError(403, "Your app session changed. Reload before making changes.");
       if (req.headers["content-type"]?.split(";")[0].trim() !== "application/json") throw new HttpError(415, "Use application/json.");
+    }
+    if (req.method === "GET" && url.pathname === "/api/shared/session") {
+      sendJson(res, 200, { sessionToken: SESSION_TOKEN });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/shared") {
+      const { status, body } = await sharedRequest(JSON.parse(await readRequestBody(req)));
+      sendJson(res, status, body);
+      return;
     }
     if (req.method === "GET" && url.pathname === "/api/health") {
       let libraryAvailable = true;

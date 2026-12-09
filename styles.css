@@ -458,6 +458,37 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 #vaultBackupOptions p { margin: 12px 0 8px; }
 .vault-form .muted:empty { display: none; }
 #vaultDialog { width: min(580px, calc(100% - 24px)); }
+#sharedDialog { width: min(575px, calc(100% - 24px)); }
+#sharedDialog .dialog-heading { margin-bottom: 18px; }
+#sharedHeading { overflow-wrap: anywhere; }
+#sharedBack { margin: -5px 0 5px -7px; }
+#sharedContent, #sharedContent form { display: grid; gap: 14px; min-width: 0; }
+#sharedContent form > button, #sharedContent > button, .shared-connect { justify-self: start; }
+#sharedContent h3 { font-size: 14px; margin-top: 3px; }
+.shared-intro, .shared-empty { color: var(--secondary); font-size: 14px; line-height: 1.55; }
+.shared-empty { padding: 20px 14px; border: 1px dashed var(--control-border); border-radius: var(--radius); }
+.shared-connect { text-decoration: none; }
+.shared-tabs, .shared-actions, .shared-foot { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
+.shared-tabs { border-bottom: 1px solid var(--line); gap: 14px; }
+.shared-tabs button { padding: 4px 2px 10px; color: var(--muted); font-size: 14px; border-bottom: 2px solid transparent; }
+.shared-tabs button[aria-pressed=true] { color: var(--blue); border-color: var(--blue); font-weight: 600; }
+.shared-list { display: grid; }
+.shared-row, .shared-list-button { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px 12px; padding: 11px 4px; border-bottom: 1px solid var(--line); }
+.shared-row > div, .shared-list-button strong, .shared-foot span { min-width: 0; overflow-wrap: anywhere; }
+.shared-list-button { text-align: left; border-radius: 3px; }
+.shared-list-button:hover { background: var(--soft); }
+.shared-row strong, .shared-list-button strong { font-size: 14px; font-weight: 600; }
+.shared-row small, .shared-list-button span, .shared-foot { color: var(--muted); font-size: 12px; }
+.shared-row small { display: block; margin-top: 2px; }
+.shared-foot { border-top: 1px solid var(--line); padding-top: 12px; }
+.shared-foot > span { margin-right: auto; }
+.shared-field { display: grid; gap: 6px; font-size: 13px; font-weight: 550; min-width: 0; }
+.shared-field :is(input,select,textarea) { min-width: 0; width: 100%; border: 1px solid var(--control-border); border-radius: var(--radius); padding: 8px 10px; font: inherit; font-weight: 400; color: var(--ink); background: var(--surface); }
+.shared-field textarea { min-height: 95px; resize: vertical; line-height: 1.5; }
+.shared-preview { white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; border-radius: var(--radius); background: var(--soft); font: inherit; line-height: 1.6; }
+#sharedMessage { margin-top: 14px; color: var(--secondary); font-size: 13px; }
+#sharedMessage.shared-error { color: var(--danger); }
+@media (max-width: 480px) { #sharedDialog { padding: 18px 15px; } }
 #vaultControls { min-width: 0; border: 0; padding: 0; margin: 0; }
 #vaultHeading svg { color: var(--blue); margin-right: 4px; }
 .vault-form, #vaultWorkspace { display: grid; gap: 14px; }

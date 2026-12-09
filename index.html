@@ -26,7 +26,7 @@
     <div id="recoveryBanner" class="recovery-banner" role="alert" hidden><i data-lucide="shield-alert"></i><p id="recoveryMessage"></p><div class="inline-actions"><button id="recoverDraftBtn" class="mini-btn" hidden>Restore draft</button><button id="downloadDraftBtn" class="mini-btn">Download my edits</button><button id="reloadStoreBtn" class="mini-btn">Reload library</button></div></div>
     <main class="workspace">
       <aside class="tag-panel" aria-label="Library navigation">
-        <div class="nav-caption">Workspace</div><nav class="filter-list" aria-label="Prompt views"><div id="viewFilters"></div><button id="privatePromptsBtn" class="filter-btn" type="button"><span class="filter-label"><i data-lucide="lock-keyhole"></i>Private prompts</span></button></nav>
+        <div class="nav-caption">Workspace</div><nav class="filter-list" aria-label="Prompt views"><div id="viewFilters"></div><button id="sharedBanksBtn" class="filter-btn" type="button"><span class="filter-label"><i data-lucide="users-round"></i>Shared banks</span></button><button id="privatePromptsBtn" class="filter-btn" type="button"><span class="filter-label"><i data-lucide="lock-keyhole"></i>Private prompts</span></button></nav>
         <details id="packFilterGroup" class="filter-group" open><summary><span>Collections</span><span id="packFilterSummary" class="filter-summary-count"></span><i data-lucide="chevron-down"></i></summary><div class="filter-group-actions"><button id="clearCollectionBtn" class="mini-btn" type="button">Show all</button></div><div id="collectionFilters" class="tag-list"></div></details>
         <details id="tagFilterGroup" class="filter-group"><summary><span>Tags</span><span id="tagFilterSummary" class="filter-summary-count"></span><i data-lucide="chevron-down"></i></summary><div class="filter-group-actions"><button id="clearTagsBtn" class="mini-btn" type="button">Clear tags</button></div><div id="tagFilters" class="tag-list"></div></details>
       </aside>
@@ -48,7 +48,7 @@
           <p id="suggestionWhy" class="suggestion-why"></p><div id="suggestionTags" class="chip-row"></div><pre id="suggestionPrompt" class="suggestion-prompt"></pre>
         </div>
         <div id="detailContent" class="detail-content" hidden>
-          <div class="use-heading"><div class="title-block"><div id="useMeta" class="prompt-meta"></div><h2 id="useTitle" tabindex="-1"></h2><div id="useTags" class="chip-row"></div></div><div class="inline-actions"><button id="favoriteBtn" class="icon-btn" type="button" title="Add to favorites" aria-label="Add to favorites" aria-pressed="false"><i data-lucide="star"></i></button><details id="promptMenu" class="action-menu"><summary class="icon-btn" title="Prompt actions" aria-label="Prompt actions"><i data-lucide="ellipsis"></i></summary><div class="menu-content"><button id="duplicateBtn" type="button"><i data-lucide="copy-plus"></i>Duplicate</button><button id="deleteBtn" class="danger" type="button"><i data-lucide="trash-2"></i>Move to Trash</button></div></details></div></div>
+          <div class="use-heading"><div class="title-block"><div id="useMeta" class="prompt-meta"></div><h2 id="useTitle" tabindex="-1"></h2><div id="useTags" class="chip-row"></div></div><div class="inline-actions"><button id="favoriteBtn" class="icon-btn" type="button" title="Add to favorites" aria-label="Add to favorites" aria-pressed="false"><i data-lucide="star"></i></button><details id="promptMenu" class="action-menu"><summary class="icon-btn" title="Prompt actions" aria-label="Prompt actions"><i data-lucide="ellipsis"></i></summary><div class="menu-content"><button id="shareToBankBtn" type="button"><i data-lucide="users-round"></i>Share to bank</button><button id="duplicateBtn" type="button"><i data-lucide="copy-plus"></i>Duplicate</button><button id="deleteBtn" class="danger" type="button"><i data-lucide="trash-2"></i>Move to Trash</button></div></details></div></div>
           <div id="trashNotice" class="trash-notice" hidden><i data-lucide="archive-restore"></i><div><strong>In Trash</strong><p>Your prompt and its history are preserved.</p></div><button id="restorePromptBtn" class="btn primary" type="button">Restore</button></div>
           <div id="editorToolbar" class="editor-toolbar"><div class="view-tabs" role="tablist" aria-label="Prompt mode"><button id="useModeBtn" class="view-tab active" type="button" role="tab" aria-controls="useView" aria-selected="true"><i data-lucide="play"></i><span id="useModeLabel">Use prompt</span></button><button id="editToggleBtn" class="view-tab" type="button" role="tab" aria-controls="editView" aria-selected="false"><i data-lucide="pencil-line"></i>Edit</button></div><button id="improvePromptBtn" class="btn ghost small" type="button"><i data-lucide="sparkles"></i>Refine</button></div>
           <section id="useView" role="tabpanel" aria-labelledby="useModeBtn">
@@ -83,6 +83,10 @@
       <span id="appVersion"></span>
     </footer>
   </div>
+  <dialog id="sharedDialog" aria-labelledby="sharedHeading">
+    <div class="dialog-heading"><div><button id="sharedBack" class="mini-btn" type="button" hidden>Back</button><h2 id="sharedHeading" tabindex="-1">Shared banks</h2></div><button id="sharedClose" class="icon-btn" type="button" aria-label="Close shared banks"><i data-lucide="x"></i></button></div>
+    <div id="sharedContent"></div><p id="sharedMessage" role="status" aria-live="polite" hidden></p>
+  </dialog>
   <dialog id="vaultDialog" aria-labelledby="vaultHeading">
     <div class="dialog-heading">
       <h2 id="vaultHeading"><i data-lucide="lock-keyhole" aria-hidden="true"></i> Private prompts</h2>
