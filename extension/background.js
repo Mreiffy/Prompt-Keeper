@@ -1,17 +1,30 @@
 const pendingPickers = new Map();
 
+async function appAvailable(base) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(base + "/api/health", { signal: AbortSignal.timeout(5000), redirect: "error", credentials: "omit", cache: "no-store" });
+      return response.ok && (await response.json()).mode === "private-desktop";
+    } catch { /* A waking browser or computer may need a second loopback request. */ }
+  }
+  return false;
+}
+
 async function openPicker(tab) {
   if (!tab.id || !/^https?:\/\//.test(tab.url || "")) {
     await chrome.tabs.create({ url: chrome.runtime.getURL("options.html#chat") });
     return;
   }
   const { port = 5179 } = await chrome.storage.local.get("port");
-  const base = "http://127.0.0.1:" + port;
-  try {
-    const response = await fetch(base + "/api/health", { signal: AbortSignal.timeout(3000), redirect: "error" });
-    if (!response.ok || (await response.json()).mode !== "private-desktop") throw new Error("Prompt Keeper is unavailable");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    await chrome.tabs.create({ url: chrome.runtime.getURL("options.html#offline") });
+    return;
   }
-  catch { await chrome.tabs.create({ url: chrome.runtime.getURL("options.html#offline") }); return; }
+  const base = "http://127.0.0.1:" + port;
+  if (!await appAvailable(base)) {
+    await chrome.tabs.create({ url: chrome.runtime.getURL("options.html#offline") });
+    return;
+  }
   const url = base + "/?launcher=1&insert=" + crypto.randomUUID();
   const pairing = chrome.windows.create({ url, type: "popup", width: 640, height: 560, focused: true }).then(picker =>
     chrome.storage.session.set({ ["picker-" + picker.tabs[0].id]: { target: tab.id, origin: new URL(tab.url).origin, url } })

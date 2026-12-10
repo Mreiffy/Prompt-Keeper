@@ -572,8 +572,15 @@ async function serve(req, res) {
     const host = new URL(`http://${req.headers.host || "invalid"}`);
     const localPort = String(req.socket.localPort);
     if (!["127.0.0.1", "localhost", "[::1]"].includes(host.hostname) || (host.port || "80") !== localPort) throw new HttpError(403, "Local requests only.");
-    if (req.headers.origin && req.headers.origin !== host.origin) throw new HttpError(403, "Cross-origin requests are not allowed.");
     const url = new URL(req.url || "/", host.origin);
+    // Chromium may mark extension-worker probes cross-site, with or without an extension Origin.
+    const extensionOrigin = /^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.origin || "");
+    if (req.method === "GET" && url.pathname === "/api/health" &&
+        (extensionOrigin || (!req.headers.origin && req.headers["sec-fetch-site"] === "cross-site"))) {
+      sendJson(res, 200, { status: "ok", mode: "private-desktop" });
+      return;
+    }
+    if (req.headers.origin && req.headers.origin !== host.origin) throw new HttpError(403, "Cross-origin requests are not allowed.");
     // The extension opens the public picker document from its toolbar. All data
     // requests still originate inside the loopback app after that navigation.
     if (req.headers["sec-fetch-site"] === "cross-site") {
@@ -615,7 +622,7 @@ function openBrowser(port, code, host) {
   atomicWrite(handoff, `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=${url}"><title>Open Prompt Keeper</title><a href="${url}">Open Prompt Keeper</a>`);
   const target = pathToFileURL(handoff).href;
   const windows = process.platform === "win32";
-  const executable = windows ? "rundll32.exe" : process.platform === "darwin" ? "open" : "xdg-open";
+  const executable = windows ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "rundll32.exe") : process.platform === "darwin" ? "/usr/bin/open" : "xdg-open";
   const child = spawn(executable, windows ? ["url.dll,FileProtocolHandler", target] : [target], { detached: true, stdio: "ignore" });
   child.on("error", () => console.error("Could not open the default browser. Open Workspace settings in the app to get a browser connection code."));
   child.unref();

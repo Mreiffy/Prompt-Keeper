@@ -187,6 +187,9 @@ test("desktop access requires the OS account or an enrolled browser and revocati
   for (const route of ["/api/state", "/api/shared/session", "/api/vault", "/api/backups", "/api/mcp-config"]) {
     assert.equal((await request(route)).status, 401);
   }
+  const extension = { Origin: "chrome-extension://" + "a".repeat(32), "Sec-Fetch-Site": "cross-site" };
+  assert.deepEqual(await (await request("/api/health", { headers: extension })).json(), { status: "ok", mode: "private-desktop" });
+  assert.equal((await request("/api/state", { headers: extension })).status, 403);
   const port = new URL(app.base).port, nonce = randomBytes(16).toString("hex");
   const health = await request("/api/health", { headers: { "X-Prompt-Keeper-Challenge": nonce } });
   assert.equal(health.headers.get("X-Prompt-Keeper-Proof"), listenerProof(readControlKey(app.data, port), nonce));

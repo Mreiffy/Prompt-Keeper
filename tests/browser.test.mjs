@@ -687,6 +687,7 @@ test("private password vault locks, persists, and stays out of regular data", as
   await page.click("#vaultLock");
   assert.equal(await page.inputValue("#vaultContent"), ""); assert.equal(await page.locator("#vaultList").textContent(), "");
   await page.reload();
+  await page.waitForSelector("#app:not([inert])");
   await page.fill("#searchInput", name); assert.equal(await page.locator(".prompt-card").count(), 0);
   const record = await (await fetch(server.base + "/api/vault")).json();
   const state = await server.state();
