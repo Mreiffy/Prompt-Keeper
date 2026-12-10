@@ -1,4 +1,5 @@
 import { commandCollection, extractVariables, isCommand, itemText, itemVariables } from "./template.js";
+import { setupSharedBanks } from "./shared.js";
 import { setupVault } from "./vault.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -1504,6 +1505,12 @@ function capturePrompt(event) {
   const command = $("#captureType").value === "command";
   const content = command ? els.captureContent.value : els.captureContent.value.trim();
   if (!title || !content.trim()) { showToast(command ? "Add a name and command first." : "Add a title and prompt first."); return; }
+  els.captureDialog.close();
+  els.captureForm.reset();
+  addLibraryItem(title, content, command);
+}
+
+function addLibraryItem(title, content, command) {
   const now = nowIso();
   const prompt = { id: uid(), title, content, collection: command ? commandCollection : "General", tags: [], notes: "", favorite: false, createdAt: now, updatedAt: now, lastUsedAt: "", useCount: 0, versions: [], deletedAt: "" };
   state.prompts.unshift(prompt);
@@ -1515,8 +1522,6 @@ function capturePrompt(event) {
   localStorage.setItem("promptKeeper.mode", "library");
   resetFilters({ view: command ? "commands" : "all" });
   scheduleSave();
-  els.captureDialog.close();
-  els.captureForm.reset();
   showMobileDetail();
   (els.variableFields.querySelector("input") || els.copyPromptBtn).focus();
   showToast(command ? "Command saved" : "Prompt created");
@@ -2655,6 +2660,15 @@ function showLoadError(error) {
     if (!$("#launcherDialog").open) $("#launcherDialog").showModal();
   }
 }
+setupSharedBanks({
+  token: () => state.meta.sessionToken, selected: selectedPrompt, library: () => state.prompts.filter(p => !p.deletedAt),
+  copyText, confirmAction, escapeHtml,
+  saveCopy: async item => {
+    if (!state.loaded || state.saveBlocked) { showToast("Resolve the library save issue before adding a copy."); return false; }
+    addLibraryItem(item.title, item.content, isCommand(item));
+    return true;
+  },
+});
 setupVault({ copyText, confirmAction, downloadJson });
 loadStore().then(() => {
   if (LAUNCHER_MODE) openLauncher();

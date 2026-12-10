@@ -10,7 +10,7 @@ export const fixtures = [
   { id: "two", title: "A clear explanation", content: "Explain this clearly. Do not invent facts.", collection: "Writing", tags: ["writing"], notes: "", favorite: false, createdAt: "2026-01-02T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z", lastUsedAt: "", useCount: 0, versions: [], deletedAt: "" },
 ];
 
-export async function startTestServer({ tools = true, freshLibrary = false } = {}) {
+export async function startTestServer({ tools = true, freshLibrary = false, sharingUrl } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "prompt-keeper-test-"));
   const data = path.join(directory, "data"), bin = path.join(directory, "bin");
   await mkdir(data); await mkdir(bin);
@@ -24,7 +24,7 @@ export async function startTestServer({ tools = true, freshLibrary = false } = {
     }
   }
   const child = spawn(process.execPath, [path.join(appDirectory, "server.mjs")], {
-    env: { ...process.env, PORT: "0", PROMPT_KEEPER_HOST: "127.0.0.1", PROMPT_KEEPER_DATA_DIR: data, PROMPT_KEEPER_WORKDIR: directory, PATH: bin },
+    env: { ...process.env, ...(sharingUrl ? { PROMPT_KEEPER_SHARING_URL: sharingUrl } : {}), PORT: "0", PROMPT_KEEPER_HOST: "127.0.0.1", PROMPT_KEEPER_DATA_DIR: data, PROMPT_KEEPER_WORKDIR: directory, PATH: bin },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";

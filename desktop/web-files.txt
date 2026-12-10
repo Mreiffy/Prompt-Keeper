@@ -4,6 +4,8 @@ app.js
 appearance.js
 template.js
 vault.js
+shared.js
+shared-client.mjs
 vault-crypto.js
 vault-format.js
 icon.svg
