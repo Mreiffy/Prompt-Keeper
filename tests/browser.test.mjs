@@ -958,7 +958,7 @@ test("encrypted backup verifies its password, merges without overwriting, and re
   for (const value of [secret, first, "Private review"]) assert.ok(!buffer.toString().includes(value));
   const file = {name:"vault.json",mimeType:"application/json",buffer};
   const pick = async (p, selector, backup = file) => {
-    const choosing = p.waitForEvent("filechooser"); await p.click(selector); await (await choosing).setFiles(backup);
+    const [chooser] = await Promise.all([p.waitForEvent("filechooser"), p.click(selector)]); await chooser.setFiles(backup);
   };
   await page.click("#vaultList button"); await page.fill("#vaultContent", latest);
   await page.getByRole("button",{name:"Save private prompt"}).click();
