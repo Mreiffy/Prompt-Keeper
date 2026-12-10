@@ -75,6 +75,7 @@ export function setupSharedBanks({
     if (!response.ok) {
       const error = new Error(result.error || "Couldn’t complete the request.");
       error.status = response.status;
+      error.code = result.code;
       throw error;
     }
     return result;
@@ -106,9 +107,20 @@ export function setupSharedBanks({
     setView(pending ? "selectBank" : next);
   }
   async function openBank(id, next = "bank") {
-    const result = await rpc("bank", { bank: id });
-    detail = result;
-    setView(next);
+    try {
+      detail = await rpc("bank", { bank: id });
+      setView(next);
+    } catch (e) {
+      if (e.status !== 423) throw e;
+      showPausedBank(id);
+    }
+  }
+  function showPausedBank(id) {
+    const bank = home?.banks.find((item) => item.id === id);
+    if (!bank) throw new Error("Return to Shared banks and try again.");
+    prompt = null;
+    detail = { bank: { ...bank, paused: 1 }, members: [], prompts: [] };
+    setView("pausedBank");
   }
   async function openPrompt(id) {
     prompt = await rpc("prompt", { bank: detail.bank.id, id });
@@ -138,7 +150,10 @@ export function setupSharedBanks({
     back.hidden = ["home", "people", "setup", "offline", "loading"].includes(view);
     back.textContent = "‹ Back";
     if (view === "loading" || view === "offline") {
-      html = view === "loading" ? empty("Opening shared banks…") : btn("retry", "Try again", "primary");
+      html =
+        view === "loading"
+          ? empty("Opening shared banks…")
+          : btn("retry", "Try again", "primary") + btn("disconnect", "Disconnect this computer", "ghost");
     } else if (view === "setup") {
       html = `<p class="shared-intro">Create a bank with friends or teammates. Only prompts you add to a bank are shared.</p><a class="btn primary shared-connect" href="${h(connectUrl)}" target="_blank" rel="noreferrer">Get connection code</a><form data-form="pair">${field("Connection code", textInput("code", 60, "PKD-…"))}${submit("Connect this computer")}</form>`;
     } else if (view === "home" || view === "people") {
@@ -165,6 +180,7 @@ export function setupSharedBanks({
                   i.id,
                   i.name,
                   (i.owner === home.me.id ? "Owner · " : "") +
+                    (i.paused ? "Paused · " : "") +
                     i.people +
                     (i.people === 1 ? " member" : " members")
                 )
@@ -192,16 +208,24 @@ export function setupSharedBanks({
       html =
         `<p class="shared-intro">Choose where to share a copy of <strong>${h(pending.title)}</strong>.</p>` +
         home.banks
+          .filter((i) => !i.paused)
           .map((i) =>
             linkRow("publishTo", i.id, i.name, i.people + (i.people === 1 ? " member" : " members"))
           )
           .join("") +
         btn("create", "New bank", home.banks.length ? "ghost" : "primary");
+    } else if (view === "pausedBank") {
+      title = b.name;
+      html =
+        empty("The owner has paused sharing. You can open this bank again when sharing resumes.") +
+        btn("retryBank", "Check again") +
+        btn("leave", "Leave bank", "ghost");
     } else if (view === "bank" || view === "members") {
       title = b.name;
       html = tabs("Prompts", "bank", "Members", "members");
+      if (b.paused) html += empty("Sharing is paused. Only you can open this bank.");
       if (view === "bank") {
-        html += `<div class="shared-actions">${btn("newPrompt", "Add prompt", "primary")}${owner ? btn("invite", "Invite people") : ""}${btn("refresh", "Refresh", "ghost")}</div>`;
+        html += `<div class="shared-actions">${btn("newPrompt", "Add prompt", "primary")}${owner && !b.paused ? btn("invite", "Invite people") : ""}${btn("refresh", "Refresh", "ghost")}</div>`;
         html += detail.prompts.length
           ? '<div class="shared-list">' +
             detail.prompts
@@ -210,7 +234,7 @@ export function setupSharedBanks({
             "</div>"
           : empty("Add a prompt from your library or write one for this bank.");
       } else {
-        if (owner) html += btn("invite", "Invite people", "primary");
+        if (owner && !b.paused) html += btn("invite", "Invite people", "primary");
         html += detail.members
           .map((i) =>
             row(
@@ -224,7 +248,8 @@ export function setupSharedBanks({
         html +=
           '<div class="shared-foot">' +
           (owner
-            ? btn("deleteBank", "Delete bank", "ghost danger")
+            ? btn("pauseBank", b.paused ? "Resume sharing" : "Pause sharing") +
+              btn("deleteBank", "Delete bank", "ghost danger")
             : btn("leave", "Leave bank", "ghost danger")) +
           "</div>";
       }
@@ -330,13 +355,20 @@ export function setupSharedBanks({
         conflict = true;
         draw();
       }
-      if ((e.status === 401 || e.status === 404) && view === "compose") {
+      if (([401, 404, 423].includes(e.status) || e.code === "sharing_paused") && view === "compose") {
         root
           .querySelector("form .shared-actions")
           ?.insertAdjacentHTML(
             "beforeend",
             root.querySelector('[data-op="copyDraft"]') ? "" : btn("copyDraft", "Copy my draft")
           );
+      } else if (e.code === "sharing_paused") {
+        prompt = null;
+        detail = null;
+        home = null;
+        setView("offline");
+      } else if (e.status === 423 && detail) {
+        showPausedBank(detail.bank.id);
       } else if (e.status === 401 && view !== "setup") {
         await loadHome().catch(() => setView("offline"));
       }
@@ -386,6 +418,8 @@ export function setupSharedBanks({
         return setView("join");
       case "openBank":
         return openBank(value);
+      case "retryBank":
+        return openBank(bank);
       case "bank":
       case "members":
         home = await rpc("home");
@@ -394,6 +428,7 @@ export function setupSharedBanks({
         return openPrompt(value);
       case "publishTo":
         await openBank(value);
+        if (view === "pausedBank") return;
         return compose({ ...pending, id: crypto.randomUUID(), revision: 0 });
       case "newPrompt":
         pending = null;
@@ -449,6 +484,21 @@ export function setupSharedBanks({
           await refresh();
         }
         return;
+      case "pauseBank": {
+        const paused = !detail.bank.paused;
+        if (
+          paused &&
+          !(await confirmAction(
+            "Pause sharing?",
+            "Members will lose access to this bank and pending invitations will be canceled. You can resume sharing at any time.",
+            "Pause sharing"
+          ))
+        )
+          return;
+        await rpc("setPaused", { bank, paused });
+        await refresh();
+        return;
+      }
       case "leave":
       case "deleteBank":
         if (
@@ -555,48 +605,65 @@ export function setupSharedBanks({
     dialog.showModal();
     setView("loading");
     await run(() => loadHome());
-    timer = setInterval(async () => {
-      if (busy || document.hidden || !["home", "people", "bank", "members", "prompt"].includes(view)) return;
-      const seq = generation,
-        isBank = view === "bank" || view === "members";
-      try {
-        if (view === "prompt") {
-          const latest = await rpc("prompt", { bank: detail.bank.id, id: prompt.id });
-          if (seq !== generation || busy || !dialog.open || latest.revision === prompt.revision) return;
-          const active = document.activeElement,
-            variable = active?.dataset.variable;
-          const selection = variable ? [active.selectionStart, active.selectionEnd] : null;
-          prompt = latest;
-          setView("prompt", false);
-          const input =
-            variable &&
-            [...root.querySelectorAll("[data-variable]")].find((el) => el.dataset.variable === variable);
-          if (input) {
-            input.focus({ preventScroll: true });
-            input.setSelectionRange(...selection);
-          }
-          return;
-        }
-        const data = await rpc(isBank ? "bank" : "home", isBank ? { bank: detail.bank.id } : {});
-        if (seq !== generation || busy || !dialog.open) return;
-        if (data.connected === false) {
-          connectUrl = data.connectUrl;
-          setView("setup");
-          return;
-        }
-        if (JSON.stringify(data) !== JSON.stringify(isBank ? detail : home)) {
-          if (isBank) detail = data;
-          else home = data;
-          setView(view, false);
-        }
-      } catch (e) {
-        if (seq !== generation || busy || !dialog.open) return;
-        if (e.status === 404 || e.status === 401) {
-          await run(() => loadHome());
-        } else status(e.message, true);
-      }
-    }, 15000);
+    timer = setInterval(poll, 15000);
   }
+  async function poll() {
+    if (
+      !dialog.open ||
+      busy ||
+      document.hidden ||
+      !["home", "people", "bank", "members", "prompt"].includes(view)
+    )
+      return;
+    const seq = generation,
+      isBank = view === "bank" || view === "members";
+    try {
+      if (view === "prompt") {
+        const latest = await rpc("prompt", { bank: detail.bank.id, id: prompt.id });
+        if (seq !== generation || busy || !dialog.open || latest.revision === prompt.revision) return;
+        const active = document.activeElement,
+          variable = active?.dataset.variable;
+        const selection = variable ? [active.selectionStart, active.selectionEnd] : null;
+        prompt = latest;
+        setView("prompt", false);
+        const input =
+          variable &&
+          [...root.querySelectorAll("[data-variable]")].find((el) => el.dataset.variable === variable);
+        if (input) {
+          input.focus({ preventScroll: true });
+          input.setSelectionRange(...selection);
+        }
+        return;
+      }
+      const data = await rpc(isBank ? "bank" : "home", isBank ? { bank: detail.bank.id } : {});
+      if (seq !== generation || busy || !dialog.open) return;
+      if (data.connected === false) {
+        connectUrl = data.connectUrl;
+        setView("setup");
+        return;
+      }
+      if (JSON.stringify(data) !== JSON.stringify(isBank ? detail : home)) {
+        if (isBank) detail = data;
+        else home = data;
+        setView(view, false);
+      }
+    } catch (e) {
+      if (seq !== generation || busy || !dialog.open) return;
+      if (e.code === "sharing_paused") {
+        prompt = null;
+        detail = null;
+        home = null;
+        setView("offline");
+        status(e.message, true);
+      } else if (e.status === 423 && detail) {
+        showPausedBank(detail.bank.id);
+      } else if (e.status === 404 || e.status === 401) {
+        await run(() => loadHome());
+      } else status(e.message, true);
+    }
+  }
+  document.addEventListener("visibilitychange", poll);
+  window.addEventListener("focus", poll);
   $("sharedBanksBtn").onclick = () => open(null);
   $("shareToBankBtn").onclick = () => {
     $("promptMenu").open = false;

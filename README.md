@@ -23,9 +23,13 @@ Open **Shared banks → Get connection code**. Sign in with ChatGPT in your brow
 - **Start a bank.** Choose **New bank**, give it a name, then choose **Invite people → Create invitation code**. Send that code to one person. They can join through **Shared banks → Use invitation code**. Invitation codes are single-use and expire after seven days.
 - **Keep a list of teammates.** Use **People → Invite a person** to connect before sharing a bank. Once connected, invite them by name from any bank you own. They can accept or decline in **Shared banks**.
 - **Share a prompt or command.** Open a regular library item’s **Prompt actions → Share to bank**, choose a bank, review the title and text, and choose **Add to bank**. You can also write directly in a bank. Members can fill inputs, copy, edit, and save a personal copy. When two people edit the same revision, the second writer can keep their draft as a separate prompt.
-- **Manage access.** The bank owner can cancel invitations and remove members under **Members**. Members can leave at any time. Personal copies already saved by a member stay in their library.
+- **Manage access.** Under **Members**, the owner can **Pause sharing** to immediately block other members and cancel outstanding invitations. **Resume sharing** restores access for current members. You can also remove individual members or delete the bank. Personal copies already saved by a member stay in their library.
+
+Choose **Disconnect** to turn off collaboration on this computer. On the signed-in connection page, **Manage connected computers → Disconnect all my computers** revokes every device credential and unused connection code on your account. Device credentials expire after 90 days.
 
 Shared banks store published titles, text, display names, and memberships on the sharing service. Library notes, usage, revision history, and encrypted vault entries stay on your device. Shared prompts become available to your local launcher and MCP clients when you choose **Save to my library**.
+
+The service operator can shut off all hosted bank access by setting the sharing Site’s `SHARING_ENABLED` environment variable to `0` and redeploying its current version. An absent value also disables sharing. Set it to `1` and redeploy to resume. Switching the Site audience to owner-only also closes public access.
 
 ## Use prompts in chat
 

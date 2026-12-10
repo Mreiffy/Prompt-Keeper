@@ -111,3 +111,65 @@ test("people accept invitations once, share changes, resolve conflicts, and lose
   await a2("deleteBank", { bank });
   assert.equal(h.sql.prepare("SELECT count(*) n FROM prompts").get().n, 0);
 });
+
+test("pausing a bank, shutting off the service and revoking devices take effect on existing sessions", async (t) => {
+  const h = await startSharingFixture();
+  t.after(() => h.stop());
+  const token = () => randomBytes(32).toString("hex");
+  const owner = token(),
+    member = token(),
+    second = token();
+  async function call(key, action, data = {}, expected = 200) {
+    const res = await fetch(h.origin + "/v1", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + key },
+      body: JSON.stringify({ action, ...data })
+    });
+    const body = await res.json();
+    assert.equal(res.status, expected, JSON.stringify({ action, body }));
+    return body;
+  }
+  await call(owner, "pair", { code: await h.code("owner") });
+  await call(member, "pair", { code: await h.code("member") });
+  const bank = randomUUID(),
+    id = randomUUID();
+  await call(owner, "createBank", { id: bank, name: "Research" });
+  await call(member, "accept", { code: (await call(owner, "invite", { bank })).code });
+  await call(owner, "savePrompt", {
+    bank,
+    id,
+    title: "Members only",
+    content: "A shared draft",
+    revision: 0
+  });
+  const pending = (await call(owner, "invite", { bank })).code;
+  await call(member, "setPaused", { bank, paused: true }, 403);
+  await call(owner, "setPaused", { bank, paused: true });
+  await call(member, "prompt", { bank, id }, 423);
+  await call(member, "savePrompt", { bank, id, title: "Edit", content: "Edit", revision: 1 }, 423);
+  await call(owner, "invite", { bank }, 423);
+  assert.equal((await call(member, "home")).banks[0].paused, 1);
+  assert.equal((await call(owner, "prompt", { bank, id })).content, "A shared draft");
+  await call(owner, "setPaused", { bank, paused: false });
+  assert.equal((await call(member, "prompt", { bank, id })).revision, 1);
+  await call(member, "accept", { code: pending }, 404);
+  delete h.env.SHARING_ENABLED;
+  assert.equal((await call(owner, "home", {}, 503)).code, "sharing_paused");
+  await call(member, "prompt", { bank, id }, 503);
+  await call(owner, "deleteBank", { bank }, 503);
+  assert.match(await (await fetch(h.origin + "/connect")).text(), /Sharing is turned off/);
+  assert.equal((await (await fetch(h.origin + "/health")).json()).enabled, false);
+  h.env.SHARING_ENABLED = "1";
+  await call(second, "pair", { code: await h.code("owner") });
+  const unused = await h.code("owner");
+  const form = await fetch(h.origin + "/connect", {
+    method: "POST",
+    headers: { origin: h.origin, "oai-authenticated-user-id": "owner" },
+    body: new URLSearchParams({ action: "disconnect-all" })
+  });
+  assert.match(await form.text(), /Computers disconnected/);
+  await call(owner, "home", {}, 401);
+  await call(second, "home", {}, 401);
+  await call(token(), "pair", { code: unused }, 403);
+  assert.equal((await call(member, "prompt", { bank, id })).title, "Members only");
+});

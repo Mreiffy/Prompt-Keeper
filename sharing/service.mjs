@@ -39,7 +39,7 @@ function escape(value) {
 function page(content) {
   return new Response(
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Connect · Prompt Keeper</title><style>
-  :root{color-scheme:light dark;font:100%/1.55 system-ui,sans-serif}body{margin:0;min-height:100svh;display:grid;place-items:center;background:Canvas;color:CanvasText}main{width:min(30rem,calc(100% - 3rem));padding:2rem 0}header{font-weight:650}h1{font-size:2rem;line-height:1.15;margin:2rem 0 1rem}label{display:block;font-weight:600;margin-top:1.4rem}input{font:inherit;padding:.6rem;border:1px solid GrayText;border-radius:.45rem;box-sizing:border-box;width:100%}button,.action{margin-top:1rem;display:inline-block;background:#175bb5;color:white;border:0;border-radius:.45rem;padding:.65rem 1rem;font:inherit;font-weight:600;text-decoration:none;cursor:pointer}code{display:block;overflow-wrap:anywhere;user-select:all;font-size:1.02rem;padding:.85rem;border:1px solid GrayText;border-radius:.45rem}a{color:LinkText}</style>
+  :root{color-scheme:light dark;font:100%/1.55 system-ui,sans-serif}body{margin:0;min-height:100svh;display:grid;place-items:center;background:Canvas;color:CanvasText}main{width:min(30rem,calc(100% - 3rem));padding:2rem 0}header{font-weight:650}h1{font-size:2rem;line-height:1.15;margin:2rem 0 1rem}label{display:block;font-weight:600;margin-top:1.4rem}input{font:inherit;padding:.6rem;border:1px solid GrayText;border-radius:.45rem;box-sizing:border-box;width:100%}button,.action{margin-top:1rem;display:inline-block;background:#175bb5;color:white;border:0;border-radius:.45rem;padding:.65rem 1rem;font:inherit;font-weight:600;text-decoration:none;cursor:pointer}code{display:block;overflow-wrap:anywhere;user-select:all;font-size:1.02rem;padding:.85rem;border:1px solid GrayText;border-radius:.45rem}a{color:LinkText}details{margin-top:2rem;padding-top:1rem;border-top:1px solid GrayText}summary{cursor:pointer}</style>
   <main><header>Prompt Keeper</header>${content}</main></html>`,
     {
       headers: {
@@ -62,14 +62,26 @@ async function connect(request, db) {
   const userId = await digest("prompt-keeper-profile:" + user);
   if (request.method === "GET") {
     const profile = await db.prepare("SELECT name FROM profiles WHERE id=?").bind(userId).first();
+    const devices = profile
+      ? '<details><summary>Manage connected computers</summary><p>Disconnect every computer using this account. Your banks and memberships will stay here.</p><form method="post" action="/connect"><button name="action" value="disconnect-all">Disconnect all my computers</button></form></details>'
+      : "";
     return page(
-      `<h1>Connect this computer</h1><p>Your teammates will see the name you choose. Get a one-time code, then paste it into Shared banks in Prompt Keeper.</p><form method="post" action="/connect"><label for="name">Your display name</label><input id="name" name="name" required maxlength="60" autocomplete="nickname" value="${escape(profile?.name || "")}"><button>Get connection code</button></form>`
+      `<h1>Connect this computer</h1><p>Your teammates will see the name you choose. Get a one-time code, then paste it into Shared banks in Prompt Keeper.</p><form method="post" action="/connect"><label for="name">Your display name</label><input id="name" name="name" required maxlength="60" autocomplete="nickname" value="${escape(profile?.name || "")}"><button>Get connection code</button></form>${devices}`
     );
   }
   if (request.method !== "POST" || request.headers.get("origin") !== new URL(request.url).origin)
     throw new Problem(403, "Open the connection page to continue.");
   if ((request.headers.get("content-length") || 0) > 2048) throw new Problem(413, "Name too long.");
   const values = new URLSearchParams(await readText(request, 2048));
+  if (values.get("action") === "disconnect-all") {
+    await db.batch([
+      db.prepare("DELETE FROM devices WHERE user_id=?").bind(userId),
+      db.prepare("UPDATE profiles SET pair_hash=NULL,pair_until=0 WHERE id=?").bind(userId)
+    ]);
+    return page(
+      '<h1>Computers disconnected</h1><p>All device credentials and unused connection codes for your account have been revoked.</p><a href="/connect">Connect a computer</a>'
+    );
+  }
   const name = required(values.get("name"), 60, "display name").trim();
   const code = newCode("PKD-");
   await db
@@ -105,10 +117,12 @@ async function api(request, db) {
   const bearer = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get("authorization") || "");
   if (!bearer) throw new Problem(401, "Connect this computer to shared banks.");
   const key = await digest(bearer[1]);
+  const now = Date.now();
   const q = (sql, ...args) => db.prepare(sql).bind(...args);
   const me = await q(
-    "SELECT p.id,p.name FROM devices d JOIN profiles p ON p.id=d.user_id WHERE d.token_hash=?",
-    key
+    "SELECT p.id,p.name FROM devices d JOIN profiles p ON p.id=d.user_id WHERE d.token_hash=? AND d.expires>?",
+    key,
+    now
   ).first();
   const input = await readText(request, 420000);
   let d;
@@ -118,20 +132,21 @@ async function api(request, db) {
     throw new Problem(400, "Invalid sharing request.");
   }
   if (!d || typeof d !== "object" || Array.isArray(d)) throw new Problem(400, "Invalid sharing request.");
-  const now = Date.now();
   if (d.action === "pair") {
     if (me) return { connected: true };
     const hash = await digest(required(d.code, 60, "connection code").trim());
     const results = await db.batch([
+      q("DELETE FROM devices WHERE expires<=? AND token_hash=?", now, key),
       q(
-        "INSERT INTO devices SELECT ?,id FROM profiles WHERE pair_hash=? AND pair_until>? ON CONFLICT DO NOTHING",
+        "INSERT INTO devices(token_hash,user_id,expires) SELECT ?,id,? FROM profiles WHERE pair_hash=? AND pair_until>? ON CONFLICT DO NOTHING",
         key,
+        now + 90 * DAY,
         hash,
         now
       ),
       q("UPDATE profiles SET pair_hash=NULL,pair_until=0 WHERE pair_hash=? AND pair_until>?", hash, now)
     ]);
-    if (!results[0].meta.changes)
+    if (!results[1].meta.changes)
       throw new Problem(403, "That connection code expired or was already used. Get a new code.");
     return { connected: true };
   }
@@ -144,7 +159,7 @@ async function api(request, db) {
   if (d.action === "home") {
     const [banks, friends, incoming, outgoing] = await db.batch([
       q(
-        "SELECT b.id,b.name,b.owner,(SELECT count(*) FROM members x WHERE x.bank=b.id) people FROM banks b JOIN members m ON m.bank=b.id WHERE m.user_id=? ORDER BY b.name COLLATE NOCASE",
+        "SELECT b.id,b.name,b.owner,b.paused,(SELECT count(*) FROM members x WHERE x.bank=b.id) people FROM banks b JOIN members m ON m.bank=b.id WHERE m.user_id=? ORDER BY b.name COLLATE NOCASE",
         u
       ),
       q(
@@ -177,7 +192,7 @@ async function api(request, db) {
       name = required(d.name, 80, "bank name").trim();
     const results = await db.batch([
       q(
-        "INSERT INTO banks SELECT ?,?,? WHERE (SELECT count(*) FROM banks WHERE owner=?)<100 ON CONFLICT DO NOTHING",
+        "INSERT INTO banks(id,name,owner) SELECT ?,?,? WHERE (SELECT count(*) FROM banks WHERE owner=?)<100 ON CONFLICT DO NOTHING",
         bank,
         name,
         u,
@@ -195,7 +210,7 @@ async function api(request, db) {
   if (d.action === "accept") {
     const code = typeof d.code === "string" ? d.code.trim() : "";
     const clause =
-      " FROM invites WHERE expires>? AND issuer<>? AND ((secret=? AND target IS NULL) OR (id=? AND target=?))";
+      " FROM invites WHERE expires>? AND issuer<>? AND ((secret=? AND target IS NULL) OR (id=? AND target=?)) AND (bank IS NULL OR EXISTS (SELECT 1 FROM banks WHERE banks.id=invites.bank AND paused=0))";
     const args = [now, u, await digest(code), d.invite || "", u];
     const result = await db.batch([
       q("INSERT OR IGNORE INTO friends SELECT min(issuer,?),max(issuer,?)" + clause, u, u, ...args),
@@ -221,14 +236,17 @@ async function api(request, db) {
   let bank;
   if (d.bank) {
     bank = await q(
-      "SELECT b.id,b.name,b.owner FROM banks b JOIN members m ON m.bank=b.id WHERE b.id=? AND m.user_id=?",
+      "SELECT b.id,b.name,b.owner,b.paused FROM banks b JOIN members m ON m.bank=b.id WHERE b.id=? AND m.user_id=?",
       id(d.bank),
       u
     ).first();
     if (!bank) throw new Problem(404, "You no longer have access to this bank.");
+    if (bank.paused && bank.owner !== u && d.action !== "leave")
+      throw new Problem(423, "The owner paused sharing for this bank.");
   }
   if (d.action === "invite") {
     if (bank && bank.owner !== u) throw new Problem(403, "Only the bank owner can invite people.");
+    if (bank?.paused) throw new Problem(423, "Resume sharing before inviting anyone.");
     if (d.person) {
       const person = required(d.person, 64, "person");
       if (
@@ -243,14 +261,16 @@ async function api(request, db) {
     const result = await db.batch([
       q("DELETE FROM invites WHERE issuer=? AND expires<=?", u, now),
       q(
-        "INSERT INTO invites(id,secret,issuer,target,bank,expires) SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM invites WHERE issuer=?)<100 ON CONFLICT DO NOTHING",
+        "INSERT INTO invites(id,secret,issuer,target,bank,expires) SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM invites WHERE issuer=?)<100 AND (? IS NULL OR EXISTS (SELECT 1 FROM banks WHERE id=? AND paused=0)) ON CONFLICT DO NOTHING",
         crypto.randomUUID(),
         code ? await digest(code) : null,
         u,
         d.person || null,
         bank?.id || null,
         now + 7 * DAY,
-        u
+        u,
+        bank?.id || null,
+        bank?.id || null
       )
     ]);
     if (!result[1].meta.changes)
@@ -258,7 +278,8 @@ async function api(request, db) {
     return { code };
   }
   if (!bank) throw new Problem(422, "Choose a shared bank.");
-  const isMember = "EXISTS (SELECT 1 FROM members WHERE bank=? AND user_id=?)";
+  const isMember =
+    "EXISTS (SELECT 1 FROM members access JOIN banks b ON b.id=access.bank WHERE access.bank=? AND access.user_id=? AND (b.paused=0 OR b.owner=access.user_id))";
   if (d.action === "bank") {
     const [members, prompts] = await db.batch([
       q(
@@ -373,6 +394,12 @@ async function api(request, db) {
     return {};
   }
   if (bank.owner !== u) throw new Problem(403, "Only the bank owner can do that.");
+  if (d.action === "setPaused" && typeof d.paused === "boolean") {
+    const changes = [q("UPDATE banks SET paused=? WHERE id=? AND owner=?", Number(d.paused), bank.id, u)];
+    if (d.paused) changes.push(q("DELETE FROM invites WHERE bank=?", bank.id));
+    await db.batch(changes);
+    return {};
+  }
   if (d.action === "removeMember" && d.person !== u) {
     await db.batch([
       q("DELETE FROM members WHERE bank=? AND user_id=?", bank.id, d.person),
@@ -390,8 +417,16 @@ export default {
   async fetch(request, env) {
     try {
       const path = new URL(request.url).pathname;
+      const enabled = env.SHARING_ENABLED === "1";
       if (path === "/health" && request.method === "GET")
-        return json({ service: "prompt-keeper-banks", version: 1 });
+        return json({ service: "prompt-keeper-banks", version: 1, enabled });
+      if (!enabled) {
+        if (path === "/" || path === "/connect")
+          return page(
+            "<h1>Sharing is turned off</h1><p>Your personal Prompt Keeper library is still available on your computer.</p>"
+          );
+        return json({ error: "The sharing service is turned off.", code: "sharing_paused" }, 503);
+      }
       if (path === "/" || path === "/connect") return await connect(request, env.DB);
       if (path === "/v1") return json(await api(request, env.DB));
       return json({ error: "Page not found." }, 404);

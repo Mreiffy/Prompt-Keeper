@@ -1080,5 +1080,16 @@ test("two separate desktop libraries can connect, invite a friend, and edit a sh
   await A.click("#sharedClose"); await A.reload(); await A.click("#sharedBanksBtn");
   await panel(A).getByRole("button",{name:/Studio/}).click(); await click(A,"Members");
   await panel(A).getByText("Bailey",{exact:true}).waitFor();
+  await B.click("#sharedBanksBtn"); await panel(B).getByRole("button",{name:/Studio/}).click();
+  await click(A,"Pause sharing"); await A.click("#confirmAcceptBtn");
+  await panel(A).getByRole("button",{name:"Resume sharing"}).waitFor();
+  await click(B,"Refresh"); await panel(B).getByText(/owner has paused sharing/).waitFor();
+  assert.equal(await panel(B).getByRole("button",{name:"Add prompt"}).count(),0);
+  await click(A,"Resume sharing"); await panel(A).getByRole("button",{name:"Pause sharing"}).waitFor();
+  await click(B,"Check again"); await panel(B).getByRole("button",{name:"Add prompt"}).waitFor();
+  host.env.SHARING_ENABLED="0";
+  await click(B,"Refresh"); await panel(B).getByText("The sharing service is turned off.").waitFor();
+  await click(B,"Disconnect this computer"); await B.click("#confirmAcceptBtn");
+  await panel(B).getByRole("button",{name:"Connect this computer"}).waitFor();
   for (const p of [A,B]) assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
 });

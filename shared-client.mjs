@@ -20,6 +20,7 @@ const fields = {
   removePrompt: ["bank", "id", "revision"],
   leave: ["bank"],
   removeMember: ["bank", "person"],
+  setPaused: ["bank", "paused"],
   deleteBank: ["bank"]
 };
 
@@ -42,7 +43,7 @@ export function sharedBanksClient(directory) {
     closeSync(openSync(file, "a", 0o600));
     db = new DatabaseSync(file);
     db.exec(
-      "PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS devices(origin TEXT PRIMARY KEY, token TEXT NOT NULL, connected INTEGER NOT NULL DEFAULT 0)"
+      "PRAGMA busy_timeout=3000; PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS devices(origin TEXT PRIMARY KEY, token TEXT NOT NULL, connected INTEGER NOT NULL DEFAULT 0)"
     );
     return db;
   }
@@ -50,7 +51,8 @@ export function sharedBanksClient(directory) {
   return async function request(data) {
     if (!data || !Object.hasOwn(fields, data.action))
       return { status: 422, body: { error: "Unknown shared bank action." } };
-    if (!existsSync(file) && data.action === "home") return { status: 200, body: setup() };
+    if (!existsSync(file) && ["home", "disconnect"].includes(data.action))
+      return { status: 200, body: setup() };
     const store = deviceStore();
     if (data.action === "pair")
       store
@@ -58,7 +60,10 @@ export function sharedBanksClient(directory) {
         .run(origin, randomBytes(32).toString("hex"));
     const device = store.prepare("SELECT * FROM devices WHERE origin=?").get(origin);
     if (!device?.connected && data.action !== "pair")
-      return { status: data.action === "home" ? 200 : 401, body: setup() };
+      return { status: ["home", "disconnect"].includes(data.action) ? 200 : 401, body: setup() };
+    if (data.action === "disconnect") {
+      store.prepare("DELETE FROM devices WHERE origin=? AND token=?").run(origin, device.token);
+    }
     const payload = { action: data.action };
     for (const field of fields[data.action]) if (Object.hasOwn(data, field)) payload[field] = data[field];
     try {
@@ -69,18 +74,20 @@ export function sharedBanksClient(directory) {
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + device.token },
         body: JSON.stringify(payload)
       });
+      if (data.action === "disconnect") return { status: 200, body: setup() };
       const body = await response.json();
       if (response.ok && data.action === "pair")
         store.prepare("UPDATE devices SET connected=1 WHERE origin=? AND token=?").run(origin, device.token);
-      if ((response.ok && data.action === "disconnect") || response.status === 401) {
+      if (response.status === 401) {
         store.prepare("DELETE FROM devices WHERE origin=? AND token=?").run(origin, device.token);
         return {
-          status: data.action === "home" || data.action === "disconnect" ? 200 : 401,
+          status: data.action === "home" ? 200 : 401,
           body: { ...setup(), error: "Connect this computer to shared banks." }
         };
       }
       return { status: response.status, body };
     } catch {
+      if (data.action === "disconnect") return { status: 200, body: setup() };
       return {
         status: 503,
         body: { error: "Couldn’t reach shared banks. Check your connection and try again." }
