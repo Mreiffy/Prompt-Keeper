@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync } from "node:fs";
+import { closeSync, existsSync, openSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { validVault } from "./vault-format.js";
 export { validVault };
@@ -7,9 +7,9 @@ export { validVault };
 const emptyRevision = '"empty"';
 
 function openVaultFile(file) {
+  closeSync(openSync(file, "a", 0o600));
   const db = new DatabaseSync(file);
   try {
-    chmodSync(file, 0o600);
     db.exec("PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS vault (id INTEGER PRIMARY KEY CHECK(id = 1), revision TEXT NOT NULL, envelope TEXT NOT NULL)");
     return db;
   } catch (error) { db.close(); throw error; }

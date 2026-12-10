@@ -1,3 +1,4 @@
+import { appFetch as fetch, initializeLocalAccess } from "./browser-access.js";
 import { commandCollection, extractVariables, isCommand, itemText, itemVariables } from "./template.js";
 import { setupSharedBanks } from "./shared.js";
 import { setupVault } from "./vault.js";
@@ -2169,6 +2170,26 @@ if (window.webkit?.messageHandlers?.promptKeeper) {
   $("#showExtension").hidden = false;
   $("#showExtension").addEventListener("click", () => nativeMessage({ type: "showExtension" }));
 }
+$("#browserCodeBtn").addEventListener("click", async () => {
+  try {
+    const response = await fetch("/api/access/code", { method: "POST", headers: { "Content-Type": "application/json" } });
+    if (!response.ok) throw new Error();
+    $("#issuedBrowserCode").value = (await response.json()).code;
+    $("#browserCodePanel").hidden = false;
+    $("#issuedBrowserCode").focus(); $("#issuedBrowserCode").select();
+  } catch { showToast("Couldn’t create a browser code. Try again."); }
+});
+els.settingsDialog.addEventListener("close", () => { $("#browserCodePanel").hidden = true; $("#issuedBrowserCode").value = ""; });
+$("#forgetBrowsersBtn").addEventListener("click", async () => {
+  if (!await confirmAction("Forget connected browsers?", "Every browser profile on this computer will need a new code. You can reconnect by opening the app.", "Forget browsers")) return;
+  try {
+    const response = await fetch("/api/access/forget", { method: "POST", headers: requestHeaders(), body: "{}" });
+    if (!response.ok) throw new Error();
+    els.settingsDialog.close();
+    if (window.promptKeeperNativeAccess) showToast("Connected browsers forgotten.");
+    else location.reload();
+  } catch { showToast("Couldn’t forget connected browsers. Try again."); }
+});
 els.settingsCloseBtn.addEventListener("click", () => els.settingsDialog.close());
 $("#quickLaunchBtn").addEventListener("click", openLauncher);
 $("#launcherCloseBtn").addEventListener("click", closeLauncher);
@@ -2660,6 +2681,7 @@ function showLoadError(error) {
     if (!$("#launcherDialog").open) $("#launcherDialog").showModal();
   }
 }
+await initializeLocalAccess();
 setupSharedBanks({
   token: () => state.meta.sessionToken, selected: selectedPrompt, library: () => state.prompts.filter(p => !p.deletedAt),
   copyText, confirmAction, escapeHtml,

@@ -189,6 +189,14 @@
     <div class="dialog-footer"><p id="compareSafety" class="muted">Your current version will be kept in history.</p><button id="compareCancelBtn" class="btn ghost" type="button">Cancel</button><button id="compareRestoreBtn" class="btn primary" type="button"><i data-lucide="rotate-ccw"></i>Restore revision</button></div>
   </dialog>
   <dialog id="confirmDialog" aria-labelledby="confirmHeading"><div class="dialog-heading"><h2 id="confirmHeading"></h2></div><p id="confirmMessage" class="confirm-message"></p><div class="dialog-footer"><button id="confirmCancelBtn" class="btn ghost">Cancel</button><button id="confirmAcceptBtn" class="btn primary">Continue</button></div></dialog>
+  <dialog id="localAccessDialog" aria-labelledby="localAccessHeading">
+    <div class="dialog-heading"><h2 id="localAccessHeading">Connect this browser</h2></div>
+    <p>On this computer, open Prompt Keeper and choose <strong>Workspace settings → Browser access → Get code</strong>. A code works once and expires in five minutes.</p>
+    <form id="localAccessForm"><label class="field-label" for="localAccessCode">Browser connection code</label>
+      <input id="localAccessCode" required maxlength="40" placeholder="PKL-…" autocomplete="off" spellcheck="false">
+      <p id="localAccessStatus" role="status"></p><div class="dialog-footer"><button class="btn primary" type="submit">Connect browser</button></div>
+    </form>
+  </dialog>
   <dialog id="settingsDialog" aria-labelledby="settingsHeading"><div class="dialog-heading"><h2 id="settingsHeading">Workspace settings</h2><button id="settingsCloseBtn" class="icon-btn" title="Close settings" aria-label="Close settings"><i data-lucide="x"></i></button></div><div class="settings-section">
     <div class="settings-row">
       <label class="field-label" for="appearanceMode">Appearance</label>
@@ -199,6 +207,8 @@
       </select>
     </div>
     <div class="settings-row"><div><h3>Storage</h3><p>Private, on this device</p></div><span class="status-badge"><span class="storage-dot"></span>Local</span></div><div class="settings-row"><div><h3>Regular prompt backups</h3><p id="settingsLibraryCount"></p></div><div class="inline-actions"><button id="openBackupsBtn" class="btn ghost small"><i data-lucide="history"></i>Backups</button><button id="importBtn" class="btn ghost small"><i data-lucide="upload"></i>Import</button><button id="exportBtn" class="btn ghost small"><i data-lucide="download"></i>Export</button></div></div><input id="importFile" type="file" accept="application/json,.json" hidden /><div class="settings-row"><div><h3>Chat integrations</h3><p>Use regular prompts in browser chats and agents.</p></div><button id="chatSettings" class="btn small" type="button">Set up chat</button></div>
+    <div class="settings-row"><div><h3>Browser access</h3><p>Connect a browser or chat extension on this computer.</p></div><div class="shared-actions"><button id="browserCodeBtn" type="button" class="btn small">Get code</button><button id="forgetBrowsersBtn" type="button" class="btn ghost small">Forget browsers</button></div></div>
+    <div id="browserCodePanel" hidden><label class="field-label" for="issuedBrowserCode">One-time browser code · expires in five minutes</label><input id="issuedBrowserCode" readonly autocomplete="off" spellcheck="false"></div>
     <div class="settings-row"><div><h3>Local tools</h3><p id="settingsTools"></p></div><i data-lucide="terminal"></i></div>
     <div class="settings-row"><div><h3>About Prompt Keeper</h3><p id="installedVersion">Version unavailable</p></div><button id="checkUpdate" class="btn small" type="button">Check for updates</button></div>
     <div class="release-result" hidden><span id="updateStatus" role="status"></span> <a href="https://github.com/Mreiffy/Prompt-Keeper/releases/latest" target="_blank" rel="noreferrer">View release</a></div>

@@ -1,6 +1,7 @@
 """Build self-contained downloads. Run the macOS target on a Mac with Xcode tools."""
 import argparse
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -14,11 +15,11 @@ from urllib.request import Request, urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-NODE = "22.23.5"
+NODE = "22.24.0"
 CHECKSUMS = {
-    "darwin-arm64.tar.gz": "e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d",
-    "darwin-x64.tar.gz": "c53383238206b9ae4db23c5d8a63645e2e753bec8ab51a49cc81939aa64e9422",
-    "win-x64.zip": "4a191082e9706866830379d577d2cc8a50c776fcd9436a8d061b063ed0d9a0e3",
+    "darwin-arm64.tar.gz": "3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b",
+    "darwin-x64.tar.gz": "c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741",
+    "win-x64.zip": "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366",
 }
 
 
@@ -66,7 +67,9 @@ def smoke(command, tmp):
         base = f"http://127.0.0.1:{port}"
         for attempt in range(100):
             try:
-                with urlopen(base + "/api/state", timeout=2) as response:
+                key = (tmp / "smoke-data" / f".local-access-{port}.key").read_bytes()
+                token = hmac.new(key, b"Prompt Keeper local control v1", "sha256").hexdigest()
+                with urlopen(Request(base + "/api/state", headers={"X-Prompt-Keeper-Access": token}), timeout=2) as response:
                     state = json.load(response)
                 break
             except OSError:
@@ -78,7 +81,7 @@ def smoke(command, tmp):
         assert any(p["title"] == "Reconnect Desktop Commander" for p in state["store"]["prompts"])
         if state["meta"]["canQuit"]:
             request = Request(base + "/api/quit", data=b"{}", headers={"Content-Type":"application/json",
-                              "X-Prompt-Keeper-Token":state["meta"]["sessionToken"]})
+                              "X-Prompt-Keeper-Access":token, "X-Prompt-Keeper-Token":state["meta"]["sessionToken"]})
             with urlopen(request, timeout=5) as response:
                 assert json.load(response)["closed"]
             assert process.wait(timeout=12) == 0

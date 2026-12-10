@@ -602,3 +602,9 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
   .settings-row .inline-actions .btn { min-height: 36px; gap: 4px; padding-inline: 3px; }
   .settings-row .inline-actions svg { width: 14px; height: 14px; }
 }
+
+#localAccessDialog { max-width: min(28rem, calc(100vw - 2rem)); }
+#localAccessDialog > p { line-height: 1.55; }
+#localAccessForm input, #browserCodePanel input { width: 100%; margin-top: .4rem; }
+#localAccessStatus { color: var(--warning); }
+#browserCodePanel { padding-block: .6rem; }

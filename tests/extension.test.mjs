@@ -42,6 +42,10 @@ test("the browser extension inserts a filled prompt into the selected draft with
     const destination = new URL(picker.url());
     assert.equal(destination.origin, server.base, `Extension opened ${destination.pathname}${destination.hash}`);
     assert.equal(destination.searchParams.get("launcher"), "1");
+    if (selector === "textarea") {
+      await picker.fill("#localAccessCode", await server.browserCode());
+      await picker.getByRole("button", { name: "Connect browser" }).click();
+    }
     await picker.locator('[data-launcher-id="one"]').click();
     await picker.fill('[data-launcher-var="company"]', "Acme"); await picker.fill('[data-launcher-var="audience"]', "students");
     const closed = picker.waitForEvent("close", { timeout: 12000 });

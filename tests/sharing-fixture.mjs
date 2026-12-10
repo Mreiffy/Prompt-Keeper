@@ -35,7 +35,9 @@ export async function startSharingFixture() {
     }
   };
   const env = { DB: db, SHARING_ENABLED: "1" };
+  let online = true;
   const server = createServer(async (req, res) => {
+    if (!online) { res.writeHead(503); res.end(); return; }
     const chunks = [];
     for await (const part of req) chunks.push(part);
     const request = new Request(origin + req.url, {
@@ -52,6 +54,7 @@ export async function startSharingFixture() {
   return {
     origin,
     env,
+    setOnline(value) { online = value; },
     sql,
     async code(identity, name = identity) {
       // Only the test harness supplies a hosting identity. The production worker runs behind Sites sign-in.

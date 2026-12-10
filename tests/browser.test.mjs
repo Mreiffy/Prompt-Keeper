@@ -5,7 +5,7 @@ import { test } from "node:test";
 import path from "node:path";
 import { EOL, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import { mutationHeaders, startTestServer } from "./helpers.mjs";
+import { mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
 
 const { chromium } = await import(process.env.PROMPT_KEEPER_PLAYWRIGHT_MODULE || "playwright");
 const require = createRequire(import.meta.url);
@@ -23,7 +23,7 @@ async function setup(t, options = {}) {
   page.on("request", request => { if (!request.url().startsWith(server.base)) external.push(request.url()); });
   page.on("dialog", dialog => dialog.accept());
   t.after(async () => { await browser.close(); await server.stop(); });
-  await page.goto(server.base);
+  await page.goto(await server.browserUrl());
   await page.waitForSelector(".prompt-card");
   return { server, browser, context, page, errors, external };
 }
@@ -753,7 +753,7 @@ test("PIN vault supports a user-verified platform passkey and PIN fallback", asy
     protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal",
     hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true, hasHmacSecret: true,
   } });
-  await page.goto(server.base.replace("127.0.0.1", "localhost"));
+  await page.goto(await server.browserUrl(server.base.replace("127.0.0.1", "localhost")));
   await page.click("#privatePromptsBtn"); await page.selectOption("#vaultMethod", "pin");
   await page.fill("#vaultSecret","14725836"); await page.fill("#vaultConfirm","14725836"); await page.click("#vaultSubmit");
   await page.locator("#vaultDeviceOffer").waitFor(); assert.equal(await page.locator("#vaultDeviceSetup").innerText(), "Use a passkey on this device");
@@ -980,7 +980,7 @@ test("encrypted backup verifies its password, merges without overwriting, and re
   await page.locator("#vaultList button").last().click(); assert.equal(await page.inputValue("#vaultContent"),first);
 
   const other = await startTestServer(); t.after(() => other.stop());
-  const fresh = await context.newPage(); await fresh.goto(other.base); await fresh.click("#privatePromptsBtn");
+  const fresh = await context.newPage(); await fresh.goto(await other.browserUrl()); await fresh.click("#privatePromptsBtn");
   const tampered = structuredClone(exported);
   tampered.vault.contents.ciphertext = (tampered.vault.contents.ciphertext.startsWith("A") ? "B" : "A") + tampered.vault.contents.ciphertext.slice(1);
   await pick(fresh,"#vaultRestoreEmpty",{...file,buffer:Buffer.from(JSON.stringify(tampered))});
@@ -1065,7 +1065,7 @@ test("two separate desktop libraries can connect, invite a friend, and edit a sh
   await fill(B,"company","Example"); await fill(B,"audience","clients");
   await click(B,"Refresh"); await panel(B).locator('[data-variable="company"]').waitFor();
   assert.equal(await panel(B).getByLabel("company",{exact:true}).inputValue(),"Example");
-  await click(B,"Copy prompt"); assert.match(await B.evaluate(()=>navigator.clipboard.readText()),/Research Example for clients/);
+  await click(B,"Copy prompt"); await textIncludes(B, "#sharedMessage", "Copied."); assert.match(await B.evaluate(()=>navigator.clipboard.readText()),/Research Example for clients/);
   await click(B,"Edit"); await fill(B,"Text","Bailey’s retained draft");
   await click(A,"Edit"); await fill(A,"Text","Alex’s current edit"); await click(A,"Save changes");
   await click(B,"Save changes"); await panel(B).getByText(/Your draft is still here/).waitFor();
@@ -1081,9 +1081,10 @@ test("two separate desktop libraries can connect, invite a friend, and edit a sh
   await panel(A).getByRole("button",{name:/Studio/}).click(); await click(A,"Members");
   await panel(A).getByText("Bailey",{exact:true}).waitFor();
   await B.click("#sharedBanksBtn"); await panel(B).getByRole("button",{name:/Studio/}).click();
+  await panel(B).getByRole("button",{name:/Company brief/}).first().click();
   await click(A,"Pause sharing"); await A.click("#confirmAcceptBtn");
   await panel(A).getByRole("button",{name:"Resume sharing"}).waitFor();
-  await click(B,"Refresh"); await panel(B).getByText(/owner has paused sharing/).waitFor();
+  await click(B,"Save to my library"); await panel(B).getByText(/owner has paused sharing/).waitFor();
   assert.equal(await panel(B).getByRole("button",{name:"Add prompt"}).count(),0);
   await click(A,"Resume sharing"); await panel(A).getByRole("button",{name:"Pause sharing"}).waitFor();
   await click(B,"Check again"); await panel(B).getByRole("button",{name:"Add prompt"}).waitFor();

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { createLocalAccess, listenerProof, readControlKey } from "../local-access.mjs";
+import { mkdtemp, rm, readFile, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { request } from "node:http";
 import { DatabaseSync } from "node:sqlite";
-import { mutationHeaders, startTestServer } from "./helpers.mjs";
+import { mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
 
 test("private desktop API safety and persistence", async (t) => {
   const server = await startTestServer();
@@ -176,4 +179,46 @@ test("dates and immutable revision history survive usage, edits, and incomplete 
     const reload = await server.state(); assert.equal(reload.store.prompts[0].versions.length, 101);
     assert.equal(reload.store.prompts[0].createdAt, added);
   });
+});
+
+test("desktop access requires the OS account or an enrolled browser and revocation closes live sessions", async t => {
+  const app = await startTestServer(); t.after(() => app.stop());
+  const request = (route, options = {}) => globalThis.fetch(app.base + route, options);
+  for (const route of ["/api/state", "/api/shared/session", "/api/vault", "/api/backups", "/api/mcp-config"]) {
+    assert.equal((await request(route)).status, 401);
+  }
+  const port = new URL(app.base).port, nonce = randomBytes(16).toString("hex");
+  const health = await request("/api/health", { headers: { "X-Prompt-Keeper-Challenge": nonce } });
+  assert.equal(health.headers.get("X-Prompt-Keeper-Proof"), listenerProof(readControlKey(app.data, port), nonce));
+  assert.equal((await health.json()).libraryAvailable, undefined);
+  if (process.platform !== "win32") {
+    for (const file of [".local-access-" + port + ".key", "library.sqlite", "prompts.json"])
+      assert.equal((await stat(path.join(app.data, file))).mode & 0o077, 0);
+  }
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const call = data => request("/api/access", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  const input = { action: "enroll", code: await app.browserCode(), publicKey: publicKey.export({ type: "spki", format: "der" }).toString("base64") };
+  const { id, access } = await (await call(input)).json();
+  assert.equal((await call(input)).status, 401);
+  const browserState = () => request("/api/state", { headers: { "X-Prompt-Keeper-Access": access } });
+  assert.equal((await browserState()).status, 200);
+  const challenge = await (await call({ action: "challenge", id })).json();
+  const signed = { action: "resume", id, nonce: challenge.nonce, signature: sign("sha256", Buffer.from("Prompt Keeper browser v1 " + challenge.nonce), { key: privateKey, dsaEncoding: "ieee-p1363" }).toString("base64") };
+  assert.equal((await call(signed)).status, 200);
+  assert.equal((await call(signed)).status, 401);
+  const unused = await app.browserCode();
+  assert.equal((await fetch(app.base + "/api/access/forget", { method: "POST", headers: mutationHeaders(await app.state()), body: "{}" })).status, 200);
+  assert.equal((await browserState()).status, 401);
+  assert.equal((await call({ action: "challenge", id })).status, 401);
+  assert.equal((await call({ ...input, code: unused })).status, 401);
+});
+
+test("expired browser handoffs cannot enroll a profile", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "prompt-keeper-code-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.mock.timers.enable({ apis: ["Date"] });
+  const access = createLocalAccess(directory, 10000), code = access.issueCode();
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey.export({ type: "spki", format: "der" }).toString("base64");
+  t.mock.timers.tick(301000);
+  assert.equal(access.enroll(code, key), null);
 });
