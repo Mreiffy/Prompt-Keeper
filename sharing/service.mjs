@@ -53,8 +53,10 @@ function page(content) {
     }
   );
 }
-async function connect(request, db) {
+const sharingOff = "<h1>Sharing is turned off</h1><p>Your personal Prompt Keeper library is still available on your computer.</p>";
+async function connect(request, db, enabled) {
   const user = request.headers.get("oai-authenticated-user-id");
+  if (!user && !enabled) return page(sharingOff + '<a href="/signin-with-chatgpt?returnTo=%2Fconnect">Sign in to manage connected computers</a>');
   if (!user)
     return page(
       '<h1>Connect shared banks</h1><p>Sign in to connect this computer and share prompts with people you invite.</p><a class="action" href="/signin-with-chatgpt?returnTo=%2Fconnect" target="_top">Sign in with ChatGPT</a>'
@@ -65,6 +67,7 @@ async function connect(request, db) {
     const devices = profile
       ? '<details><summary>Manage connected computers</summary><p>Disconnect every computer using this account. Your banks and memberships will stay here.</p><form method="post" action="/connect"><button name="action" value="disconnect-all">Disconnect all my computers</button></form></details>'
       : "";
+    if (!enabled) return page(sharingOff + devices);
     return page(
       `<h1>Connect this computer</h1><p>Your teammates will see the name you choose. Get a one-time code, then paste it into Shared banks in Prompt Keeper.</p><form method="post" action="/connect"><label for="name">Your display name</label><input id="name" name="name" required maxlength="60" autocomplete="nickname" value="${escape(profile?.name || "")}"><button>Get connection code</button></form>${devices}`
     );
@@ -82,6 +85,7 @@ async function connect(request, db) {
       '<h1>Computers disconnected</h1><p>All device credentials and unused connection codes for your account have been revoked.</p><a href="/connect">Connect a computer</a>'
     );
   }
+  if (!enabled) throw new Problem(503, "The sharing service is turned off.");
   const name = required(values.get("name"), 60, "display name").trim();
   const code = newCode("PKD-");
   await db
@@ -117,14 +121,14 @@ async function api(request, db) {
   const bearer = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get("authorization") || "");
   if (!bearer) throw new Problem(401, "Connect this computer to shared banks.");
   const key = await digest(bearer[1]);
-  const now = Date.now();
   const q = (sql, ...args) => db.prepare(sql).bind(...args);
-  const me = await q(
+  const device = () => q(
     "SELECT p.id,p.name FROM devices d JOIN profiles p ON p.id=d.user_id WHERE d.token_hash=? AND d.expires>?",
     key,
-    now
+    Date.now()
   ).first();
-  const input = await readText(request, 420000);
+  const enrolled = await device();
+  const input = await readText(request, enrolled ? 420000 : 512);
   let d;
   try {
     d = JSON.parse(input);
@@ -132,6 +136,9 @@ async function api(request, db) {
     throw new Problem(400, "Invalid sharing request.");
   }
   if (!d || typeof d !== "object" || Array.isArray(d)) throw new Problem(400, "Invalid sharing request.");
+  // Recheck after the upload, so a disconnect or expiry during it takes effect.
+  const me = enrolled && await device();
+  const now = Date.now();
   if (d.action === "pair") {
     if (me) return { connected: true };
     const hash = await digest(required(d.code, 60, "connection code").trim());
@@ -261,7 +268,7 @@ async function api(request, db) {
     const result = await db.batch([
       q("DELETE FROM invites WHERE issuer=? AND expires<=?", u, now),
       q(
-        "INSERT INTO invites(id,secret,issuer,target,bank,expires) SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM invites WHERE issuer=?)<100 AND (? IS NULL OR EXISTS (SELECT 1 FROM banks WHERE id=? AND paused=0)) ON CONFLICT DO NOTHING",
+        "INSERT INTO invites(id,secret,issuer,target,bank,expires) SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM invites WHERE issuer=?)<100 AND (? IS NULL OR EXISTS (SELECT 1 FROM banks WHERE id=? AND owner=? AND paused=0)) AND (? IS NULL OR EXISTS (SELECT 1 FROM friends WHERE a=min(?,?) AND b=max(?,?))) ON CONFLICT DO NOTHING",
         crypto.randomUUID(),
         code ? await digest(code) : null,
         u,
@@ -270,7 +277,8 @@ async function api(request, db) {
         now + 7 * DAY,
         u,
         bank?.id || null,
-        bank?.id || null
+        bank?.id || null, u,
+        d.person || null, u, d.person || null, u, d.person || null
       )
     ]);
     if (!result[1].meta.changes)
@@ -396,14 +404,14 @@ async function api(request, db) {
   if (bank.owner !== u) throw new Problem(403, "Only the bank owner can do that.");
   if (d.action === "setPaused" && typeof d.paused === "boolean") {
     const changes = [q("UPDATE banks SET paused=? WHERE id=? AND owner=?", Number(d.paused), bank.id, u)];
-    if (d.paused) changes.push(q("DELETE FROM invites WHERE bank=?", bank.id));
+    if (d.paused) changes.push(q("DELETE FROM invites WHERE bank=? AND EXISTS (SELECT 1 FROM banks WHERE id=? AND owner=?)", bank.id, bank.id, u));
     await db.batch(changes);
     return {};
   }
   if (d.action === "removeMember" && d.person !== u) {
     await db.batch([
-      q("DELETE FROM members WHERE bank=? AND user_id=?", bank.id, d.person),
-      q("DELETE FROM invites WHERE bank=? AND target=?", bank.id, d.person)
+      q("DELETE FROM members WHERE bank=? AND user_id=? AND EXISTS (SELECT 1 FROM banks WHERE id=? AND owner=?)", bank.id, d.person, bank.id, u),
+      q("DELETE FROM invites WHERE bank=? AND target=? AND EXISTS (SELECT 1 FROM banks WHERE id=? AND owner=?)", bank.id, d.person, bank.id, u)
     ]);
     return {};
   }
@@ -419,15 +427,29 @@ export default {
       const path = new URL(request.url).pathname;
       const enabled = env.SHARING_ENABLED === "1";
       if (path === "/health" && request.method === "GET")
-        return json({ service: "prompt-keeper-banks", version: 1, enabled });
+        return json({ service: "prompt-keeper-banks", version: 1, release: "1.5.1", enabled });
+      if (path === "/v1/device/revoke") {
+        if (request.method !== "POST") throw new Problem(405, "Use the Prompt Keeper app.");
+        // This digest can only delete its own device. Bank access requires the original random bearer.
+        const handle = await readText(request, 64);
+        if (!/^[0-9a-f]{64}$/.test(handle)) throw new Problem(400, "Invalid device.");
+        await env.DB.prepare("DELETE FROM devices WHERE token_hash=?").bind(handle).run();
+        return json({ revoked: true });
+      }
+      if (path === "/" || path === "/connect") return await connect(request, env.DB, enabled);
       if (!enabled) {
-        if (path === "/" || path === "/connect")
-          return page(
-            "<h1>Sharing is turned off</h1><p>Your personal Prompt Keeper library is still available on your computer.</p>"
-          );
+        // Older desktop releases send authenticated disconnects to /v1.
+        const bearer = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get("authorization") || "");
+        const length = Number(request.headers.get("content-length"));
+        if (path === "/v1" && request.method === "POST" && bearer && length > 0 && length <= 64) {
+          const text = await readText(request, 64);
+          if (text.trim() === '{"action":"disconnect"}') {
+            await env.DB.prepare("DELETE FROM devices WHERE token_hash=?").bind(await digest(bearer[1])).run();
+            return json({});
+          }
+        }
         return json({ error: "The sharing service is turned off.", code: "sharing_paused" }, 503);
       }
-      if (path === "/" || path === "/connect") return await connect(request, env.DB);
       if (path === "/v1") return json(await api(request, env.DB));
       return json({ error: "Page not found." }, 404);
     } catch (e) {

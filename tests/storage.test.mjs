@@ -6,7 +6,7 @@ import path from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { DatabaseSync } from "node:sqlite";
 import { LibraryStorage } from "../storage.mjs";
-import { fixtures, mutationHeaders, startTestServer } from "./helpers.mjs";
+import { fixtures, mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
 
 const clone = value => structuredClone(value);
 const version = (id, content = "original") => ({ id, label: id, createdAt: "2025-01-02T03:04:05.000Z", updatedAt: "2025-02-03T04:05:06.000Z", title: "Historic", content, collection: "Research", tags: ["old"], notes: "note" });

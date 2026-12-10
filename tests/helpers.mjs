@@ -1,3 +1,4 @@
+import { controlToken, readControlKey } from "../local-access.mjs";
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,6 +10,15 @@ export const fixtures = [
   { id: "one", title: "Company brief", content: "Research {{company}} for [AUDIENCE]. Preserve [company] and [DOC](https://example.com).", collection: "Research", tags: ["research"], notes: "First note", favorite: true, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", lastUsedAt: "", useCount: 0, versions: [], deletedAt: "" },
   { id: "two", title: "A clear explanation", content: "Explain this clearly. Do not invent facts.", collection: "Writing", tags: ["writing"], notes: "", favorite: false, createdAt: "2026-01-02T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z", lastUsedAt: "", useCount: 0, versions: [], deletedAt: "" },
 ];
+
+const fixtureAccess = new Map();
+export function localFetch(url, init = {}) {
+  const token = fixtureAccess.get(new URL(url).origin);
+  if (!token) return globalThis.fetch(url, init);
+  const headers = new Headers(init.headers);
+  headers.set("X-Prompt-Keeper-Access", token);
+  return globalThis.fetch(url, { ...init, headers, redirect: "error" });
+}
 
 export async function startTestServer({ tools = true, freshLibrary = false, sharingUrl } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "prompt-keeper-test-"));
@@ -38,10 +48,16 @@ export async function startTestServer({ tools = true, freshLibrary = false, shar
     child.stderr.on("data", chunk => { output += chunk; });
     child.on("exit", (code) => { clearTimeout(timeout); if (code) reject(new Error(`Server stopped: ${output}`)); });
   });
+  fixtureAccess.set(base, controlToken(readControlKey(data, new URL(base).port)));
   return {
     base, directory, data,
-    async state() { return (await fetch(`${base}/api/state`)).json(); },
+    async browserCode() {
+      return (await (await localFetch(base + "/api/access/code", { method: "POST", headers: { "Content-Type": "application/json" } })).json()).code;
+    },
+    async browserUrl(origin = base) { return origin + "/#connect=" + await this.browserCode(); },
+    async state() { return (await localFetch(`${base}/api/state`)).json(); },
     async stop() {
+      fixtureAccess.delete(base);
       child.kill("SIGTERM");
       if (child.exitCode === null) await new Promise(resolve => child.once("exit", resolve));
       await rm(directory, { recursive: true, force: true });

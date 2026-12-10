@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 import { checkForUpdate, installedRelease } from "../release.mjs";
-import { appDirectory, mutationHeaders, startTestServer } from "./helpers.mjs";
+import { appDirectory, mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
 
 test("update checks compare stable GitHub versions numerically and handle unavailable releases", async () => {
   const [major, minor] = installedRelease.version.split(".").map(Number);

@@ -1,12 +1,27 @@
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { gzipSync, gunzipSync } from "node:zlib";
 import path from "node:path";
 
 const digest = text => createHash("sha256").update(text).digest("hex");
 const newRevision = () => `"${digest(randomUUID())}"`;
 const backupName = /^[0-9TZ.-]+_(daily|manual|before-restore|migration)_[a-f0-9-]+\.json\.gz$/;
+
+// Older installations may have inherited the shell's umask. Check the opened object before changing its mode.
+function protectExisting(file, directory = false) {
+  if (process.platform === "win32") return; // LocalAppData inherits the user's Windows ACL.
+  let fd;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const info = fstatSync(fd);
+    if (info.uid !== process.getuid() || (directory ? !info.isDirectory() : !info.isFile() || info.nlink !== 1))
+      throw new Error("Prompt Keeper needs a data folder owned by your account.");
+    const mode = directory ? 0o700 : 0o600;
+    if ((info.mode & 0o777) !== mode) fchmodSync(fd, mode);
+  } catch (e) { if (e.code !== "ENOENT") throw e; }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
 
 export function atomicWrite(target, data) {
   const temporary = `${target}.${randomUUID()}.tmp`;
@@ -40,7 +55,22 @@ export class LibraryStorage {
     this.db = null;
     this.backupWarning = "";
     mkdirSync(directory, { recursive: true, mode: 0o700 });
+    if (process.platform !== "win32") {
+      const fd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY);
+      try {
+        const info = fstatSync(fd);
+        if (info.uid !== process.getuid() || (info.mode & 0o022))
+          throw new Error("Choose a Prompt Keeper data directory that only your OS account can write to.");
+      } finally { closeSync(fd); }
+    }
     mkdirSync(this.backups, { recursive: true, mode: 0o700 });
+    protectExisting(this.backups, true);
+    for (const file of ["prompts.json", "prompts.json.bak", "library.sqlite", "private.sqlite", "shared-device.sqlite", "local-browsers.sqlite"]) {
+      protectExisting(path.join(directory, file));
+      if (file.endsWith(".sqlite")) {
+        for (const suffix of ["-wal", "-shm", "-journal"]) protectExisting(path.join(directory, file + suffix));
+      }
+    }
   }
 
   connect() {
@@ -71,8 +101,8 @@ export class LibraryStorage {
 
   initialize(store) {
     const temporary = `${this.file}.${randomUUID()}.migration`;
+    closeSync(openSync(temporary, "wx", 0o600));
     const db = new DatabaseSync(temporary);
-    chmodSync(temporary, 0o600);
     try {
       db.exec("PRAGMA synchronous=FULL; CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE prompts(id TEXT PRIMARY KEY, position INTEGER NOT NULL, payload TEXT NOT NULL); CREATE TABLE revisions(prompt_id TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(prompt_id,id)); BEGIN IMMEDIATE;");
       this.writeRows(db, this.normalize(store));

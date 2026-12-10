@@ -1,3 +1,4 @@
+import { appFetch as fetch } from "./browser-access.js";
 import { isCommand, itemText, itemVariables } from "./template.js";
 
 export function setupSharedBanks({
@@ -23,6 +24,7 @@ export function setupSharedBanks({
     pending,
     issued,
     connectUrl,
+    revocationPending = false,
     busy = false,
     generation = 0,
     timer;
@@ -99,7 +101,8 @@ export function setupSharedBanks({
     const result = await rpc("home");
     if (result.connected === false) {
       connectUrl = result.connectUrl;
-      home = null;
+      revocationPending = result.revocationPending === true;
+      home = detail = prompt = issued = null;
       setView("setup");
       return;
     }
@@ -156,6 +159,7 @@ export function setupSharedBanks({
           : btn("retry", "Try again", "primary") + btn("disconnect", "Disconnect this computer", "ghost");
     } else if (view === "setup") {
       html = `<p class="shared-intro">Create a bank with friends or teammates. Only prompts you add to a bank are shared.</p><a class="btn primary shared-connect" href="${h(connectUrl)}" target="_blank" rel="noreferrer">Get connection code</a><form data-form="pair">${field("Connection code", textInput("code", 60, "PKD-…"))}${submit("Connect this computer")}</form>`;
+      if (revocationPending) html += empty("Disconnected here. Open Shared banks when you’re online to finish revoking this computer’s access.") + btn("retry", "Retry revocation");
     } else if (view === "home" || view === "people") {
       html = tabs("Banks", "home", "People", "people");
       if (view === "home") {
@@ -369,6 +373,9 @@ export function setupSharedBanks({
         setView("offline");
       } else if (e.status === 423 && detail) {
         showPausedBank(detail.bank.id);
+      } else if (e.status === 404 && ["prompt", "bank", "members"].includes(view)) {
+        prompt = detail = null;
+        await loadHome().catch(() => setView("offline"));
       } else if (e.status === 401 && view !== "setup") {
         await loadHome().catch(() => setView("offline"));
       }
@@ -522,8 +529,12 @@ export function setupSharedBanks({
             "Disconnect"
           )
         ) {
-          await rpc("disconnect");
-          await loadHome();
+          const result = await rpc("disconnect");
+          connectUrl = result.connectUrl;
+          revocationPending = result.revocationPending === true;
+          home = detail = prompt = pending = draft = issued = null;
+          values = {};
+          setView("setup");
         }
         return;
       case "removePrompt":
@@ -539,14 +550,33 @@ export function setupSharedBanks({
         }
         return;
       case "copyPrompt":
-        if (await copyText(itemText(prompt, values, true), isCommand(prompt) ? "Command" : "Prompt"))
-          status("Copied.");
-        return;
-      case "toLibrary":
-        if (await saveCopy(prompt)) {
-          dialog.close();
+      case "toLibrary": {
+        const generationAtClick = generation;
+        const checked = rpc("prompt", { bank, id: prompt.id }).then(latest => {
+          if (!dialog.open || generation !== generationAtClick) throw new Error("Open the prompt and try again.");
+          if (latest.revision !== prompt.revision) {
+            prompt = latest;
+            setView("prompt");
+            throw new Error("This prompt changed. Review the updated text first.");
+          }
+          return latest;
+        });
+        if (op === "toLibrary") {
+          if (await saveCopy(await checked)) dialog.close();
+          return;
         }
+        const text = checked.then(latest => itemText(latest, values, true));
+        // Safari requires clipboard.write during the click. Resolve its data only after the access check.
+        if (!window.webkit?.messageHandlers?.promptKeeper && typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+          try {
+            const contents = text.then(value => new Blob([value], { type: "text/plain" }));
+            await navigator.clipboard.write([new ClipboardItem({ "text/plain": contents })]);
+            status("Copied."); return;
+          } catch { /* Preserve an access error or use the app's clipboard fallback. */ }
+        }
+        if (await copyText(await text, isCommand(prompt) ? "Command" : "Prompt")) status("Copied.");
         return;
+      }
       case "saveCopy":
         draft.id = crypto.randomUUID();
         draft.revision = 0;

@@ -1,3 +1,4 @@
+import { appFetch as fetch } from "./browser-access.js";
 import {
   createVault, deviceAvailable, deviceBinding, disableDevice, enableDevice,
   openDraft, openEntries, sealDraft, sealEntries, unlockWithDevice, unlockWithSecret, wrapVaultKey,

@@ -3,9 +3,10 @@ import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { sharedBanksClient } from "./shared-client.mjs";
-import { LibraryStorage } from "./storage.mjs";
+import { controlToken, createLocalAccess, listenerProof, matches, readControlKey } from "./local-access.mjs";
+import { atomicWrite, LibraryStorage } from "./storage.mjs";
 import { checkForUpdate, installedRelease } from "./release.mjs";
 import { isCommand } from "./template.js";
 import { readVault, validVault, writeVault } from "./vault-store.mjs";
@@ -23,6 +24,8 @@ const RUN_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_OUTPUT_BYTES = 1_000_000;
 const SESSION_TOKEN = randomBytes(32).toString("hex");
 const packagedWindows = process.platform === "win32" && process.env.PROMPT_KEEPER_PACKAGED === "windows";
+process.umask(0o077);
+let localAccess;
 let running = false;
 
 if (!["127.0.0.1", "localhost", "::1"].includes(HOST)) {
@@ -42,7 +45,7 @@ const SECURITY_HEADERS = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
   "Cache-Control": "no-store",
 };
-const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/appearance.js", "/template.js", "/vault.js", "/shared.js", "/vault-crypto.js", "/vault-format.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
+const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/browser-access.js", "/appearance.js", "/template.js", "/vault.js", "/shared.js", "/vault-crypto.js", "/vault-format.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -260,14 +263,14 @@ function sendText(res, status, text) {
   res.end(text);
 }
 
-function readRequestBody(req) {
+function readRequestBody(req, limit = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on("data", (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        reject(new HttpError(413, "Request body is too large. The limit is 8 MB."));
+      if (size > limit) {
+        reject(new HttpError(413, "Request body is too large."));
         return;
       }
       chunks.push(chunk);
@@ -286,7 +289,7 @@ function safeStaticPath(urlPath) {
 function resolveTool(name) {
   const windows = process.platform === "win32";
   const npmEntry = name === "codex" ? "@openai/codex/bin/codex.js" : "@anthropic-ai/claude-code/cli.js";
-  for (const directory of (process.env.PATH || "").split(path.delimiter).filter(Boolean)) {
+  for (const directory of (process.env.PATH || "").split(path.delimiter).filter(directory => path.isAbsolute(directory))) {
     const executable = path.resolve(directory, windows ? name + ".exe" : name);
     try {
       accessSync(executable, constants.X_OK);
@@ -399,6 +402,34 @@ function runTool({ tool, prompt, cwd }, res) {
 async function handleApi(req, res, url) {
   try {
     if (!["GET", "PUT", "POST"].includes(req.method)) throw new HttpError(405, "Method not allowed.");
+    if (req.method === "GET" && url.pathname === "/api/health") {
+      const health = { status: "ok", mode: "private-desktop", release: installedRelease, packagedWindows, browserHost };
+      if (localAccess.authorized(req.headers["x-prompt-keeper-access"])) {
+        try { readStoreRecord(); health.libraryAvailable = true; } catch { health.libraryAvailable = false; }
+      }
+      sendJson(res, 200, health);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/access") {
+      if (req.headers["content-type"]?.split(";")[0].trim() !== "application/json") throw new HttpError(415, "Use application/json.");
+      const input = JSON.parse(await readRequestBody(req, 2048));
+      let result;
+      if (input?.action === "enroll") result = localAccess.enroll(input.code, input.publicKey);
+      if (input?.action === "challenge") result = localAccess.challenge(input.id);
+      if (input?.action === "resume") result = localAccess.resume(input);
+      if (!result) throw new HttpError(401, "Use a new browser connection code from Prompt Keeper.");
+      sendJson(res, 200, result);
+      return;
+    }
+    if (!localAccess.authorized(req.headers["x-prompt-keeper-access"])) {
+      res.setHeader("X-Prompt-Keeper-Authorization", "required");
+      throw new HttpError(401, "Connect this browser from Prompt Keeper on this computer.");
+    }
+    if (req.method === "POST" && url.pathname === "/api/access/code") {
+      if (req.headers["content-type"] !== "application/json") throw new HttpError(415, "Use application/json.");
+      sendJson(res, 200, { code: localAccess.issueCode() });
+      return;
+    }
     if (req.method !== "GET") {
       if (req.headers["x-prompt-keeper-token"] !== SESSION_TOKEN) throw new HttpError(403, "Your app session changed. Reload before making changes.");
       if (req.headers["content-type"]?.split(";")[0].trim() !== "application/json") throw new HttpError(415, "Use application/json.");
@@ -412,10 +443,9 @@ async function handleApi(req, res, url) {
       sendJson(res, status, body);
       return;
     }
-    if (req.method === "GET" && url.pathname === "/api/health") {
-      let libraryAvailable = true;
-      try { readStoreRecord(); } catch { libraryAvailable = false; }
-      sendJson(res, 200, { status: "ok", mode: "private-desktop", libraryAvailable, release: installedRelease, packagedWindows });
+    if (req.method === "POST" && url.pathname === "/api/access/forget") {
+      localAccess.forget();
+      sendJson(res, 200, { forgotten: true });
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/update") {
@@ -425,7 +455,7 @@ async function handleApi(req, res, url) {
     }
     if (packagedWindows && req.method === "POST" && url.pathname === "/api/quit") {
       if (running) throw new HttpError(409, "Wait for the running task to finish.");
-      res.once("finish", () => server.close());
+      res.once("finish", () => { companion?.close(); server.close(); });
       sendJson(res, 200, { closed: true });
       return;
     }
@@ -537,21 +567,31 @@ async function handleApi(req, res, url) {
   }
 }
 
-const server = createServer(async (req, res) => {
+async function serve(req, res) {
   try {
     const host = new URL(`http://${req.headers.host || "invalid"}`);
     const localPort = String(req.socket.localPort);
     if (!["127.0.0.1", "localhost", "[::1]"].includes(host.hostname) || (host.port || "80") !== localPort) throw new HttpError(403, "Local requests only.");
-    if (req.headers.origin && req.headers.origin !== host.origin) throw new HttpError(403, "Cross-origin requests are not allowed.");
     const url = new URL(req.url || "/", host.origin);
+    // Chromium may mark extension-worker probes cross-site, with or without an extension Origin.
+    const extensionOrigin = /^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.origin || "");
+    if (req.method === "GET" && url.pathname === "/api/health" &&
+        (extensionOrigin || (!req.headers.origin && req.headers["sec-fetch-site"] === "cross-site"))) {
+      sendJson(res, 200, { status: "ok", mode: "private-desktop" });
+      return;
+    }
+    if (req.headers.origin && req.headers.origin !== host.origin) throw new HttpError(403, "Cross-origin requests are not allowed.");
     // The extension opens the public picker document from its toolbar. All data
     // requests still originate inside the loopback app after that navigation.
     if (req.headers["sec-fetch-site"] === "cross-site") {
-      const pickerNavigation = req.method === "GET" && url.pathname === "/" &&
-        req.headers["sec-fetch-mode"] === "navigate" && req.headers["sec-fetch-dest"] === "document" &&
-        url.searchParams.get("launcher") === "1" && /^[a-f0-9-]{36}$/.test(url.searchParams.get("insert") || "");
-      if (!pickerNavigation) throw new HttpError(403, "Cross-site requests are not allowed.");
+      const navigation = req.method === "GET" && url.pathname === "/" &&
+        req.headers["sec-fetch-mode"] === "navigate" && req.headers["sec-fetch-dest"] === "document";
+      if (!navigation) throw new HttpError(403, "Cross-site requests are not allowed.");
     }
+    const challenge = req.headers["x-prompt-keeper-challenge"];
+    if (req.method === "GET" && /^[a-f0-9]{32}$/.test(challenge || "") &&
+        ["/", "/index.html", "/api/health"].includes(url.pathname))
+      res.setHeader("X-Prompt-Keeper-Proof", localAccess.proof(challenge));
     if (url.pathname.startsWith("/api/")) { await handleApi(req, res, url); return; }
     if (!["GET", "HEAD"].includes(req.method)) throw new HttpError(405, "Method not allowed.");
     const fullPath = safeStaticPath(url.pathname);
@@ -562,18 +602,29 @@ const server = createServer(async (req, res) => {
   } catch (error) {
     sendText(res, error instanceof HttpError ? error.status : 400, error instanceof HttpError ? error.message : "Invalid request");
   }
-});
+}
 
-server.requestTimeout = 30_000;
-server.headersTimeout = 15_000;
+function localServer() {
+  const instance = createServer(serve);
+  instance.requestTimeout = 30_000;
+  instance.headersTimeout = 15_000;
+  return instance;
+}
+const server = localServer();
+let companion, browserHost = HOST === "::1" ? "[::1]" : "127.0.0.1";
 try { readStoreRecord(); storage.dailyBackup(); } catch { /* Recovery remains available when the library cannot be opened. */ }
 setInterval(() => storage.dailyBackup(), 60 * 60 * 1000).unref();
-function openBrowser(port) {
-  const url = `http://localhost:${port}/`;
+function openBrowser(port, code, host) {
+  if (!/^PKL-[0-9a-f]{32}$/.test(code) || !["localhost", "127.0.0.1", "[::1]"].includes(host)) throw new Error("Invalid browser handoff.");
+  const url = `http://${host}:${port}/#connect=${code}`;
+  // The OS and browser process lists see only a path. The one-use code stays in the user's file.
+  const handoff = path.join(DATA_DIR, "open-browser-" + port + ".html");
+  atomicWrite(handoff, `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=${url}"><title>Open Prompt Keeper</title><a href="${url}">Open Prompt Keeper</a>`);
+  const target = pathToFileURL(handoff).href;
   const windows = process.platform === "win32";
-  const executable = windows ? "rundll32.exe" : process.platform === "darwin" ? "open" : "xdg-open";
-  const child = spawn(executable, windows ? ["url.dll,FileProtocolHandler", url] : [url], { detached: true, stdio: "ignore" });
-  child.on("error", () => console.log(`Open ${url} in your browser.`));
+  const executable = windows ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "rundll32.exe") : process.platform === "darwin" ? "/usr/bin/open" : "xdg-open";
+  const child = spawn(executable, windows ? ["url.dll,FileProtocolHandler", target] : [target], { detached: true, stdio: "ignore" });
+  child.on("error", () => console.error("Could not open the default browser. Open Workspace settings in the app to get a browser connection code."));
   child.unref();
 }
 
@@ -581,8 +632,11 @@ const openOnStart = process.argv.includes("--open");
 server.on("error", async error => {
   if (openOnStart && error.code === "EADDRINUSE") {
     try {
-      const response = await fetch(`http://localhost:${PORT}/api/health`, { signal: AbortSignal.timeout(2000), redirect: "error" });
-      if (response.ok) {
+      const key = readControlKey(DATA_DIR, PORT);
+      const nonce = randomBytes(16).toString("hex");
+      const base = `http://${HOST === "::1" ? "[::1]" : HOST}:${PORT}`;
+      const response = await fetch(base + "/api/health", { headers: { "X-Prompt-Keeper-Challenge": nonce }, signal: AbortSignal.timeout(2000), redirect: "error" });
+      if (response.ok && matches(response.headers.get("x-prompt-keeper-proof"), listenerProof(key, nonce))) {
         const existing = await response.json();
         if (existing.mode === "private-desktop") {
           if (packagedWindows && (!existing.packagedWindows || existing.release?.build !== installedRelease.build || existing.release?.version !== installedRelease.version)) {
@@ -590,7 +644,10 @@ server.on("error", async error => {
             process.exitCode = 1;
             return;
           }
-          openBrowser(PORT);
+          const code = await fetch(base + "/api/access/code", { method: "POST", redirect: "error", signal: AbortSignal.timeout(2000),
+            headers: { "Content-Type": "application/json", "X-Prompt-Keeper-Access": controlToken(key) } });
+          if (!code.ok) throw new Error("Browser authorization failed.");
+          openBrowser(PORT, (await code.json()).code, existing.browserHost);
           return;
         }
       }
@@ -599,8 +656,17 @@ server.on("error", async error => {
   console.error(error.message);
   process.exitCode = 1;
 });
-server.listen(PORT, HOST, () => {
+server.listen(PORT, HOST === "localhost" ? "127.0.0.1" : HOST, async () => {
   const port = server.address().port;
+  localAccess = createLocalAccess(DATA_DIR, port);
+  // A browser resolves localhost to either loopback family. Reserve both before handing it a code.
+  companion = localServer();
+  const both = await new Promise(resolve => {
+    companion.once("error", error => resolve(["EAFNOSUPPORT", "EADDRNOTAVAIL"].includes(error.code)));
+    companion.listen({ port, host: HOST === "::1" ? "127.0.0.1" : "::1", ipv6Only: true }, () => resolve(true));
+  });
+  if (both) browserHost = "localhost";
   console.log(`Prompt Keeper running at http://${HOST === "::1" ? "[::1]" : HOST}:${port}`);
-  if (openOnStart) openBrowser(port);
+  if (openOnStart) openBrowser(port, localAccess.issueCode(), browserHost);
+  else if (process.stdout.isTTY) console.log("To connect a browser, run npm start -- --open in another terminal.");
 });

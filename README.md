@@ -10,9 +10,11 @@ Download the [latest release](https://github.com/Mreiffy/Prompt-Keeper/releases/
 
 The bottom-right corner shows the installed version. Open **Workspace settings → Check for updates** to compare it with the latest release. The Windows download keeps your library in `%LOCALAPPDATA%\Prompt Keeper\data`. Choose **Quit Prompt Keeper** in Settings before replacing that download. When moving from a source checkout to the Windows download, export your regular library and encrypted vault from the old copy and import them into the new one.
 
-To run from source on **Linux, macOS, or Windows**, install Node.js 22.13 or newer, clone or download this repository, and run `npm start -- --open` in its folder. On Windows you can also double-click **desktop/Start Prompt Keeper.cmd**. Use `npm start` for a terminal-only launch.
+To run from source on **Linux, macOS, or Windows**, install Node.js 22.13 or newer, clone or download this repository, and run `npm start -- --open` in its folder. On Windows you can also double-click **desktop/Start Prompt Keeper.cmd**. Use `npm start` for a terminal-only launch. Run the same command with `-- --open` in another terminal to open its authorized browser window.
 
 On macOS, `npm run build:mac` builds **build/Prompt Keeper.app** with Xcode Command Line Tools. The native app includes a floating launcher, a global shortcut, and a monochrome terminal logo in the menu bar.
+
+The desktop opens automatically. To use a different browser profile or the chat extension for the first time, choose **Workspace settings → Browser access → Get code** in the open app. Paste it into **Connect this browser** on the same computer. A code works once for five minutes. Connected profiles expire after 90 days. **Forget browsers** revokes active browser sessions and unused codes immediately.
 
 Choose **Workspace settings → Appearance** for Day, Dark, or System. System follows your device as its appearance changes. Each browser profile and the Mac app remember their own choice.
 
@@ -25,9 +27,9 @@ Open **Shared banks → Get connection code**. Sign in with ChatGPT in your brow
 - **Share a prompt or command.** Open a regular library item’s **Prompt actions → Share to bank**, choose a bank, review the title and text, and choose **Add to bank**. You can also write directly in a bank. Members can fill inputs, copy, edit, and save a personal copy. When two people edit the same revision, the second writer can keep their draft as a separate prompt.
 - **Manage access.** Under **Members**, the owner can **Pause sharing** to immediately block other members and cancel outstanding invitations. **Resume sharing** restores access for current members. You can also remove individual members or delete the bank. Personal copies already saved by a member stay in their library.
 
-Choose **Disconnect** to turn off collaboration on this computer. On the signed-in connection page, **Manage connected computers → Disconnect all my computers** revokes every device credential and unused connection code on your account. Device credentials expire after 90 days.
+Choose **Disconnect** to turn off collaboration on this computer. Disconnecting offline immediately erases the local credential. Reopen Shared banks when online to finish revoking it on the service. On the signed-in connection page, **Manage connected computers → Disconnect all my computers** revokes every device credential and unused connection code on your account. Device credentials expire after 90 days.
 
-Shared banks store published titles, text, display names, and memberships on the sharing service. Library notes, usage, revision history, and encrypted vault entries stay on your device. Shared prompts become available to your local launcher and MCP clients when you choose **Save to my library**.
+The sharing service can read published bank text and enforces access for invited members. It stores published titles, text, display names, and memberships. Library notes, usage, revision history, and encrypted vault entries stay on your device. Shared prompts become available to your local launcher and MCP clients when you choose **Save to my library**.
 
 The service operator can shut off all hosted bank access by setting the sharing Site’s `SHARING_ENABLED` environment variable to `0` and redeploying its current version. An absent value also disables sharing. Set it to `1` and redeploy to resume. Switching the Site audience to owner-only also closes public access.
 
@@ -75,7 +77,7 @@ Choose **Terminal commands → New command** to save a command. Use **Copy comma
 
 Shortcuts: Cmd/Ctrl+K for Quick launcher, Cmd/Ctrl+N for capture, Cmd/Ctrl+S to save, Cmd/Ctrl+Enter to copy from Use or the launcher, Escape to close the launcher or exit Focus. Launcher results also support Up/Down and Enter.
 
-Run `node server.mjs`, then open http://127.0.0.1:5179. `PORT` or `PROMPT_KEEPER_PORT` selects the port, `PROMPT_KEEPER_DATA_DIR` selects the data directory, and `PROMPT_KEEPER_WORKDIR` selects the default CLI working directory. The installed desktop app uses `~/Library/Application Support/Prompt Keeper/data`.
+Run `node server.mjs --open` to open an authorized browser. `PORT` or `PROMPT_KEEPER_PORT` selects the port, `PROMPT_KEEPER_DATA_DIR` selects the data directory, and `PROMPT_KEEPER_WORKDIR` selects the default CLI working directory. The installed desktop app uses `~/Library/Application Support/Prompt Keeper/data`.
 
 ## Reliability And Privacy
 
@@ -89,7 +91,7 @@ Run `node server.mjs`, then open http://127.0.0.1:5179. `PORT` or `PROMPT_KEEPER
 - Saved revision records cannot be overwritten or omitted by an incomplete client. Legacy revisions without an original edit timestamp retain their recorded save date; unknown dates are not fabricated.
 - The server binds only to loopback. It checks request Host/Origin, requires an in-memory mutation token, validates payloads, and serves only an explicit public asset list. Prompt data and server source are not static public files.
 - Icons are vendored from Lucide 0.468.0; revision comparisons use vendored jsdiff 9.0.0, with licenses included. No third-party script or font is fetched at runtime.
-- The desktop server listens on loopback. Optional collaboration uses a separate HTTPS service with per-bank membership and revocable device credentials. The native AppKit/WebKit shell is locally signed. Its clipboard bridge accepts only the app’s own loopback origin. CLI accounts and provider behavior must be configured separately.
+- The desktop server listens on loopback. Optional collaboration uses a separate HTTPS service with per-bank membership and revocable device credentials. The native AppKit/WebKit shell is locally signed. The native launcher verifies the local server and main document using a secret in your OS account’s data directory. Library, backup, vault, and shared-bank APIs require an authorized desktop or browser session. Browsers prove possession of a non-exportable signing key when reconnecting. CLI accounts and provider behavior must be configured separately.
 
 ## Native Desktop Build
 

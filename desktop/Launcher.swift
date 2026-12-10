@@ -112,6 +112,8 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     var previousApp: NSRunningApplication?
     var server: Process?
     var escapeMonitor: Any?
+    var serverAuthenticationKey: SymmetricKey?
+    var documentChallenges = [ObjectIdentifier: String]()
 
     init(config: Configuration) { self.config = config }
 
@@ -259,6 +261,10 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     }
     func webView(url: URL) -> WKWebView {
         let controller = WKUserContentController()
+        if let key = serverAuthenticationKey {
+            let access = Self.mac("Prompt Keeper local control v1", key)
+            controller.addUserScript(WKUserScript(source: "Object.defineProperty(window, 'promptKeeperNativeAccess', {value:'\(access)'});", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         controller.add(self, name: "promptKeeper")
         controller.addScriptMessageHandler(PrivateVaultDevice(config: config), contentWorld: .page, name: "privateVaultDevice")
         let settings = WKWebViewConfiguration()
@@ -266,8 +272,19 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         let view = WKWebView(frame: .zero, configuration: settings)
         view.navigationDelegate = self
         view.uiDelegate = self
-        view.load(URLRequest(url: url))
+        loadDocument(view, url)
         return view
+    }
+    static func mac(_ message: String, _ key: SymmetricKey) -> String {
+        HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: key).map { String(format: "%02x", $0) }.joined()
+    }
+    static func nonce() -> String { UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() }
+    func loadDocument(_ view: WKWebView, _ url: URL) {
+        let challenge = Self.nonce()
+        documentChallenges[ObjectIdentifier(view)] = challenge
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue(challenge, forHTTPHeaderField: "X-Prompt-Keeper-Challenge")
+        view.load(request)
     }
     @objc func showLauncher() {
         guard panel != nil else { return }
@@ -390,26 +407,48 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
-        if config.trusted(url) { decisionHandler(.allow); return }
+        if config.trusted(url) {
+            guard action.targetFrame?.isMainFrame == true, url.path == "/" || url.path == "/index.html" || url.path.isEmpty else { decisionHandler(.cancel); return }
+            if let expected = documentChallenges[ObjectIdentifier(webView)], action.request.value(forHTTPHeaderField: "X-Prompt-Keeper-Challenge") == expected {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+                loadDocument(webView, url)
+            }
+            return
+        }
         decisionHandler(.cancel)
         if action.navigationType == .linkActivated, ["http", "https"].contains(url.scheme?.lowercased() ?? "") { NSWorkspace.shared.open(url) }
     }
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        decisionHandler(config.trusted(response.response.url) ? .allow : .cancel)
+        guard response.isForMainFrame, config.trusted(response.response.url), let key = serverAuthenticationKey,
+              let nonce = documentChallenges.removeValue(forKey: ObjectIdentifier(webView)),
+              let http = response.response as? HTTPURLResponse, http.statusCode == 200,
+              http.value(forHTTPHeaderField: "X-Prompt-Keeper-Proof") == Self.mac("Prompt Keeper listener v1 " + nonce, key) else {
+            decisionHandler(.cancel); return
+        }
+        decisionHandler(.allow)
     }
     func healthy() -> Bool {
         let semaphore = DispatchSemaphore(value: 0)
         var result = false
-        let request = URLRequest(url: config.baseURL.appendingPathComponent("api/health"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1)
+        let file = URL(fileURLWithPath: config.dataDirectory).appendingPathComponent(".local-access-\(config.port).key")
+        guard let raw = try? Data(contentsOf: file), raw.count == 32 else { return false }
+        let key = SymmetricKey(data: raw), nonce = Self.nonce()
+        var request = URLRequest(url: config.baseURL.appendingPathComponent("api/health"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1)
+        request.setValue(nonce, forHTTPHeaderField: "X-Prompt-Keeper-Challenge")
         URLSession.shared.dataTask(with: request) { data, response, _ in
             defer { semaphore.signal() }
-            guard let response = response as? HTTPURLResponse, response.statusCode == 200, let data = data, let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+            guard let response = response as? HTTPURLResponse, response.statusCode == 200, response.url == self.config.baseURL.appendingPathComponent("api/health"),
+                  response.value(forHTTPHeaderField: "X-Prompt-Keeper-Proof") == Self.mac("Prompt Keeper listener v1 " + nonce, key),
+                  let data = data, let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
             guard json["mode"] as? String == "private-desktop", let release = json["release"] as? [String: Any],
                   let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                   let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return }
             result = release["version"] as? String == version && (release["build"] as? NSNumber)?.stringValue == build
         }.resume()
         _ = semaphore.wait(timeout: .now() + 2)
+        if result { serverAuthenticationKey = key }
         return result
     }
     func startServer(completion: @escaping (Bool) -> Void) {
@@ -453,6 +492,7 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
 }
 
 do {
+    umask(0o077)
     let config = try Configuration()
     if CommandLine.arguments.contains("--self-test") {
         guard let icon = Launcher.menuBarIcon(), icon.isTemplate, icon.size.width > 0, icon.size.height > 0 else { exit(1) }

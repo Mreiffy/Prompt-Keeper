@@ -1,6 +1,9 @@
+import { appFetch as fetch, initializeLocalAccess } from "./browser-access.js";
 import { commandCollection, extractVariables, isCommand, itemText, itemVariables } from "./template.js";
 import { setupSharedBanks } from "./shared.js";
 import { setupVault } from "./vault.js";
+
+await initializeLocalAccess();
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => Array.from(document.querySelectorAll(selector));
@@ -186,16 +189,25 @@ function setSaveState(text) {
   els.saveState.dataset.state = /not saved|conflict|failed|offline/i.test(text) ? "error" : /saving|loading/i.test(text) ? "pending" : "saved";
 }
 
+let pendingConfirmation;
 function confirmAction(title, message, label = "Continue") {
-  return new Promise((resolve) => {
+  if (pendingConfirmation) return Promise.resolve(false);
+  return new Promise(resolve => {
+    pendingConfirmation = resolve;
     els.confirmHeading.textContent = title;
     els.confirmMessage.textContent = message;
     els.confirmAcceptBtn.textContent = label;
-    els.confirmDialog.returnValue = "";
-    els.confirmDialog.addEventListener("close", () => resolve(els.confirmDialog.returnValue === "accept"), { once: true });
     els.confirmDialog.showModal();
     els.confirmCancelBtn.focus();
   });
+}
+
+function finishConfirmation(accepted) {
+  const resolve = pendingConfirmation;
+  if (!resolve) return;
+  pendingConfirmation = undefined;
+  els.confirmDialog.close();
+  resolve(accepted);
 }
 
 function showMobileDetail() {
@@ -2169,6 +2181,26 @@ if (window.webkit?.messageHandlers?.promptKeeper) {
   $("#showExtension").hidden = false;
   $("#showExtension").addEventListener("click", () => nativeMessage({ type: "showExtension" }));
 }
+$("#browserCodeBtn").addEventListener("click", async () => {
+  try {
+    const response = await fetch("/api/access/code", { method: "POST", headers: { "Content-Type": "application/json" } });
+    if (!response.ok) throw new Error();
+    $("#issuedBrowserCode").value = (await response.json()).code;
+    $("#browserCodePanel").hidden = false;
+    $("#issuedBrowserCode").focus(); $("#issuedBrowserCode").select();
+  } catch { showToast("Couldn’t create a browser code. Try again."); }
+});
+els.settingsDialog.addEventListener("close", () => { $("#browserCodePanel").hidden = true; $("#issuedBrowserCode").value = ""; });
+$("#forgetBrowsersBtn").addEventListener("click", async () => {
+  if (!await confirmAction("Forget connected browsers?", "Every browser profile on this computer will need a new code. You can reconnect by opening the app.", "Forget browsers")) return;
+  try {
+    const response = await fetch("/api/access/forget", { method: "POST", headers: requestHeaders(), body: "{}" });
+    if (!response.ok) throw new Error();
+    els.settingsDialog.close();
+    if (window.promptKeeperNativeAccess) showToast("Connected browsers forgotten.");
+    else location.reload();
+  } catch { showToast("Couldn’t forget connected browsers. Try again."); }
+});
 els.settingsCloseBtn.addEventListener("click", () => els.settingsDialog.close());
 $("#quickLaunchBtn").addEventListener("click", openLauncher);
 $("#launcherCloseBtn").addEventListener("click", closeLauncher);
@@ -2237,8 +2269,9 @@ $("#backupNowBtn").addEventListener("click", async () => {
   } catch (error) { $("#backupsStatus").textContent = error.message; }
   finally { state.backupBusy = false; $("#backupNowBtn").disabled = false; }
 });
-els.confirmCancelBtn.addEventListener("click", () => els.confirmDialog.close("cancel"));
-els.confirmAcceptBtn.addEventListener("click", () => els.confirmDialog.close("accept"));
+els.confirmCancelBtn.addEventListener("click", () => finishConfirmation(false));
+els.confirmAcceptBtn.addEventListener("click", () => finishConfirmation(true));
+els.confirmDialog.addEventListener("cancel", event => { event.preventDefault(); finishConfirmation(false); });
 els.reviewCancelBtn.addEventListener("click", () => els.reviewDialog.close());
 els.reviewDialog.addEventListener("close", () => { state.pendingReview = null; });
 els.reviewApplyBtn.addEventListener("click", applyRewrite);
@@ -2680,4 +2713,4 @@ loadStore().then(() => {
       history.replaceState(null, "", url);
     }
   }
-}).catch(showLoadError);
+}).catch(showLoadError).finally(() => { $("#app").inert = false; });

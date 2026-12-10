@@ -1,8 +1,10 @@
+import { DatabaseSync } from "node:sqlite";
+import path from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { startSharingFixture } from "./sharing-fixture.mjs";
-import { startTestServer, mutationHeaders } from "./helpers.mjs";
+import { startTestServer, localFetch as fetch, mutationHeaders } from "./helpers.mjs";
 
 test("a personal library stays local until explicitly connected and only selected fields are shared", async (t) => {
   const host = await startSharingFixture();
@@ -172,4 +174,33 @@ test("pausing a bank, shutting off the service and revoking devices take effect 
   await call(second, "home", {}, 401);
   await call(token(), "pair", { code: unused }, 403);
   assert.equal((await call(member, "prompt", { bank, id })).title, "Members only");
+});
+
+test("offline disconnect removes local access and retries a revocation-only receipt while sharing is paused", async t => {
+  const service = await startSharingFixture();
+  const app = await startTestServer({ sharingUrl: service.origin });
+  t.after(async () => { await app.stop(); await service.stop(); });
+  const state = await app.state();
+  const rpc = async body => (await fetch(app.base + "/api/shared", { method: "POST", headers: mutationHeaders(state), body: JSON.stringify(body) })).json();
+  assert.equal((await rpc({ action: "pair", code: await service.code("offline-owner") })).connected, true);
+  const observer = new DatabaseSync(path.join(app.data, "shared-device.sqlite"), { readOnly: true });
+  try {
+    const token = observer.prepare("SELECT token FROM devices").get().token;
+    service.setOnline(false);
+    const disconnected = await rpc({ action: "disconnect" });
+    assert.equal(disconnected.connected, false);
+    assert.equal(disconnected.revocationPending, true);
+    assert.equal(observer.prepare("SELECT count(*) n FROM devices").get().n, 0);
+    const receipt = observer.prepare("SELECT handle FROM pending_revocations").get().handle;
+    assert.notEqual(receipt, token);
+    assert.equal(service.sql.prepare("SELECT count(*) n FROM devices").get().n, 1);
+    service.setOnline(true);
+    const session = value => globalThis.fetch(service.origin + "/v1", { method: "POST", headers: { Authorization: "Bearer " + value }, body: '{"action":"home"}' });
+    assert.equal((await session(receipt)).status, 401);
+    service.env.SHARING_ENABLED = "0";
+    assert.equal((await rpc({ action: "home" })).revocationPending, undefined);
+    assert.equal(observer.prepare("SELECT count(*) n FROM pending_revocations").get().n, 0);
+    service.env.SHARING_ENABLED = "1";
+    assert.equal((await session(token)).status, 401);
+  } finally { observer.close(); }
 });
