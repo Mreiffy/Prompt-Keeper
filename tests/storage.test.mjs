@@ -182,4 +182,48 @@ test("large accumulated history survives small delta saves", async t => {
   assert.equal(saved.favorite, true);
   assert.deepEqual(new Set(saved.versions.map(v => v.id)), new Set(ids));
   assert.equal(saved.versions.length, 50);
+
+  const headers = mutationHeaders({ ...state, revision: result.body.revision }, { "X-Prompt-Keeper-Response": "changes" });
+  const body = JSON.stringify({ changes: [{ ...saved, favorite: false, versions: [] }] });
+  const compact = await request(server, "/api/state", { method: "PUT", headers, body });
+  assert.equal(compact.response.status, 200);
+  assert.ok(Buffer.byteLength(JSON.stringify(compact.body)) < 5000);
+  assert.deepEqual(compact.body.changes.map(p => p.id), ["one"]);
+  assert.deepEqual(compact.body.changes[0].versions, saved.versions.map(({ id }) => ({ id })));
+  const current = await server.state();
+  assert.equal(current.revision, compact.body.revision);
+  assert.deepEqual(current.store.prompts, [{ ...saved, favorite: false }, result.body.store.prompts[1]]);
+});
+
+test("conditional refresh follows compact edits and stale writes cannot replace them", async t => {
+  const server = await serverTest(t);
+  const state = await server.state();
+  const refresh = revision => request(server, "/api/state", { headers: { "If-None-Match": revision } });
+  const cached = await refresh(state.revision);
+  assert.equal(cached.response.status, 304);
+  assert.equal(cached.body, "");
+  const save = () => request(server, "/api/state", {
+    method: "PUT", headers: mutationHeaders(state, { "X-Prompt-Keeper-Response": "changes" }),
+    body: JSON.stringify({ changes: [{ ...state.store.prompts[1], title: "Revised" }, { ...fixtures[0], id: "new" }] }),
+  });
+  const saved = await save();
+  assert.equal(saved.response.status, 200);
+  assert.deepEqual(saved.body.changes.map(p => p.id), ["two", "new"]);
+  assert.equal(saved.body.changes[0].versions[0].title, fixtures[1].title);
+  assert.equal((await save()).response.status, 409);
+  const latest = await refresh(state.revision);
+  assert.equal(latest.response.status, 200);
+  assert.equal(latest.body.revision, saved.body.revision);
+  assert.deepEqual(latest.body.store.prompts, [state.store.prompts[0], ...saved.body.changes]);
+  assert.equal((await refresh(saved.body.revision)).response.status, 304);
+});
+
+test("a partial write past the library limit rolls back the entire batch", async t => {
+  const { storage } = await storeTest(t);
+  const prompts = Array.from({ length: 5000 }, (_, i) => ({ id: String(i), content: "original", versions: [] }));
+  const full = storage.write({ version: 2, prompts }, storage.revision());
+  const changes = [{ id: "0", content: "changed" }, { id: "extra", content: "new" }];
+  assert.throws(() => storage.write({ prompts: changes }, full.revision, { partial: true }), { status: 422 });
+  assert.equal(storage.revision(), full.revision);
+  assert.deepEqual(storage.read(["0", "extra"]).store.prompts, [prompts[0]]);
 });

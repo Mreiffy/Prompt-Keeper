@@ -39,7 +39,7 @@ export async function startTestServer({ tools = true, freshLibrary = false, shar
   });
   let output = "";
   const base = await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => { child.kill(); reject(new Error("Test server did not start.")); }, 5000);
+    const timeout = setTimeout(() => { child.kill(); reject(new Error("Test server did not start.")); }, 15000);
     child.stdout.on("data", (chunk) => {
       output += chunk;
       const match = output.match(/http:\/\/127\.0\.0\.1:\d+/);

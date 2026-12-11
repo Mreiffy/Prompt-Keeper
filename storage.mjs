@@ -118,28 +118,59 @@ export class LibraryStorage {
     } finally { if (existsSync(temporary)) unlinkSync(temporary); }
   }
 
-  writeRows(db, store) {
-    const upsert = db.prepare("INSERT INTO prompts(id,position,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET position=excluded.position,payload=excluded.payload WHERE prompts.position<>excluded.position OR prompts.payload<>excluded.payload");
+  writeRows(db, store, partial = false) {
+    const insert = "INSERT INTO prompts(id,position,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET ";
+    const upsert = db.prepare(insert + (partial
+      ? "payload=excluded.payload WHERE prompts.payload<>excluded.payload"
+      : "position=excluded.position,payload=excluded.payload WHERE prompts.position<>excluded.position OR prompts.payload<>excluded.payload"));
     const insertRevision = db.prepare("INSERT OR IGNORE INTO revisions VALUES(?,?,?)");
-    const knownVersions = new Set(db.prepare("SELECT prompt_id,id FROM revisions").all().map(row => JSON.stringify([row.prompt_id, row.id])));
-    const keep = new Set(store.prompts.map(prompt => prompt.id));
-    for (const { id } of db.prepare("SELECT id FROM prompts").all()) if (!keep.has(id)) db.prepare("DELETE FROM prompts WHERE id=?").run(id);
+    const versionIds = db.prepare("SELECT id FROM revisions WHERE prompt_id=?");
+    let start = 0;
+    if (partial) {
+      start = db.prepare("SELECT coalesce(max(position),-1)+1 AS next FROM prompts").get().next;
+    } else {
+      const keep = new Set(store.prompts.map(prompt => prompt.id));
+      for (const { id } of db.prepare("SELECT id FROM prompts").all()) if (!keep.has(id)) db.prepare("DELETE FROM prompts WHERE id=?").run(id);
+    }
     store.prompts.forEach((prompt, index) => {
       const { versions = [], ...current } = prompt;
-      for (const version of versions) if (!knownVersions.has(JSON.stringify([prompt.id, version.id]))) insertRevision.run(prompt.id, version.id, JSON.stringify(version));
-      upsert.run(prompt.id, index, JSON.stringify({ ...current, versionIds: versions.map(version => version.id) }));
+      if (versions.length) {
+        const known = new Set(versionIds.all(prompt.id).map(row => row.id));
+        for (const version of versions) if (!known.has(version.id)) insertRevision.run(prompt.id, version.id, JSON.stringify(version));
+      }
+      upsert.run(prompt.id, start + index, JSON.stringify({ ...current, versionIds: versions.map(version => version.id) }));
     });
   }
 
-  read() {
+  revision() {
+    return this.connect().prepare("SELECT value FROM metadata WHERE key='revision'").get().value;
+  }
+
+  read(ids) {
     const db = this.connect();
-    const revision = db.prepare("SELECT value FROM metadata WHERE key='revision'").get().value;
+    db.exec("BEGIN");
+    try {
+      const record = this.readRows(db, ids);
+      db.exec("COMMIT");
+      return record;
+    } catch (error) { db.exec("ROLLBACK"); throw error; }
+  }
+
+  readRows(db, ids) {
+    const revision = this.revision();
+    const selection = ids ? " IN (SELECT value FROM json_each(?))" : "";
+    const args = ids ? [JSON.stringify(ids)] : [];
+    const history = db.prepare("SELECT prompt_id,id,payload FROM revisions" + (ids ? " WHERE prompt_id" + selection : ""));
+    const records = db.prepare("SELECT payload FROM prompts" + (ids ? " WHERE id" + selection : "") + " ORDER BY position,id");
     const versions = new Map();
-    for (const row of db.prepare("SELECT prompt_id,id,payload FROM revisions").all()) versions.set(JSON.stringify([row.prompt_id, row.id]), JSON.parse(row.payload));
-    const prompts = db.prepare("SELECT payload FROM prompts ORDER BY position,id").all().map(row => {
+    for (const row of history.iterate(...args)) {
+      if (!versions.has(row.prompt_id)) versions.set(row.prompt_id, new Map());
+      versions.get(row.prompt_id).set(row.id, JSON.parse(row.payload));
+    }
+    const prompts = records.all(...args).map(row => {
       const { versionIds, ...prompt } = JSON.parse(row.payload);
       return { ...prompt, versions: versionIds.map(id => {
-        const version = versions.get(JSON.stringify([prompt.id, id]));
+        const version = versions.get(prompt.id)?.get(id);
         if (!version) throw new Error("A revision is missing. Recover the library from a backup.");
         return version;
       }) };
@@ -147,18 +178,22 @@ export class LibraryStorage {
     return { store: { version: 2, prompts }, revision };
   }
 
-  write(store, expectedRevision) {
+  write(store, expectedRevision, { partial = false } = {}) {
     const db = this.connect();
     db.exec("BEGIN IMMEDIATE");
     try {
-      if (db.prepare("SELECT value FROM metadata WHERE key='revision'").get().value !== expectedRevision) {
+      if (this.revision() !== expectedRevision) {
         const error = new Error("The library changed in another window."); error.status = 409; throw error;
       }
-      this.writeRows(db, store);
+      this.writeRows(db, store, partial);
+      if (partial && db.prepare("SELECT count(*) AS total FROM prompts").get().total > 5000) {
+        const error = new Error("The library can hold up to 5,000 prompts."); error.status = 422; throw error;
+      }
       db.prepare("UPDATE metadata SET value=? WHERE key='revision'").run(newRevision());
+      const record = this.readRows(db, partial ? store.prompts.map(prompt => prompt.id) : undefined);
       db.exec("COMMIT");
+      return record;
     } catch (error) { db.exec("ROLLBACK"); throw error; }
-    return this.read();
   }
 
   createBackup(reason, store = this.read().store) {
@@ -191,7 +226,9 @@ export class LibraryStorage {
   dailyBackup() {
     try {
       const day = this.clock().toISOString().slice(0, 10);
-      if (!this.listBackups().some(backup => backup.reason === "daily" && backup.createdAt.startsWith(day))) this.createBackup("daily");
+      if (this.dailyId && this.dailyId.startsWith(day) && existsSync(path.join(this.backups, this.dailyId)) && existsSync(path.join(this.backups, this.dailyId + ".meta.json"))) return;
+      const existing = this.listBackups().find(backup => backup.reason === "daily" && backup.createdAt.startsWith(day));
+      this.dailyId = (existing || this.createBackup("daily")).id;
       this.backupWarning = "";
     } catch { this.backupWarning = "Automatic backup failed. Your library is still available; export a copy and check disk space."; }
   }
