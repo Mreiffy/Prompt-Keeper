@@ -181,11 +181,20 @@ test("save failure survives reload and recovers the durable local draft", async 
   await page.route("**/api/state", route => route.request().method() === "PUT" ? route.abort("failed") : route.continue());
   await page.fill("#contentInput", "My offline work must survive."); await textIncludes(page, "#saveState", "not saved");
   assert.notEqual((await server.state()).store.prompts.find(p => p.id === "two").content, "My offline work must survive.");
-  assert.ok(await page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith("promptKeeper.draft."))));
+  const draft = await page.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k => k.startsWith("promptKeeper.draft.")))));
+  assert.deepEqual(draft.prompts.map(p => p.id), ["two"]);
+  assert.deepEqual(draft.basePrompts.map(p => p.id), ["two"]);
+  const current = await server.state();
+  const independent = { ...current.store.prompts[0], notes: "Other window" };
+  const updated = await fetch(server.base + "/api/state", { method: "PUT", headers: mutationHeaders(current), body: JSON.stringify({ changes: [independent] }) });
+  assert.equal(updated.status, 200);
   await page.unroute("**/api/state"); await page.reload(); await page.waitForSelector("#recoveryBanner:not([hidden])");
   await saveAfter(page, () => page.click("#recoverDraftBtn"));
   await page.reload(); await page.waitForSelector(".prompt-card");
-  assert.equal((await server.state()).store.prompts.find(p => p.id === "two").content, "My offline work must survive.");
+  const { store } = await server.state();
+  assert.equal(store.prompts.length, 2);
+  assert.equal(store.prompts.find(p => p.id === "one").notes, "Other window");
+  assert.equal(store.prompts.find(p => p.id === "two").content, "My offline work must survive.");
   assert.equal(await page.locator("#recoveryBanner").isHidden(), true);
 });
 
@@ -285,7 +294,10 @@ test("saves queue edits that arrive while an earlier save is in flight", async (
   await page.fill("#contentInput", "The first edit."); await firstRequest;
   await page.fill("#contentInput", "The second edit must win."); release(); await saved(page);
   await page.reload(); await page.waitForSelector(".prompt-card");
-  assert.equal((await server.state()).store.prompts.find(p => p.id === "two").content, "The second edit must win.");
+  const final = (await server.state()).store.prompts.find(p => p.id === "two");
+  assert.equal(final.content, "The second edit must win.");
+  assert.equal(final.versions[0].content, "The first edit.");
+  assert.equal(final.versions[1].content, "Explain this clearly. Do not invent facts.");
 });
 
 test("date added, last edit, and revisions persist and are visible outside editing", async (t) => {
@@ -597,6 +609,30 @@ test("native export waits for an actual save acknowledgement and respects cancel
   await textIncludes(page, "#toastMessage", "Library exported");
   const exports = await page.evaluate(() => window.exports);
   assert.equal(exports.length, 2); assert.equal(exports[0].count, 2); assert.match(exports[0].filename, /^prompt-keeper-\d{4}-\d{2}-\d{2}\.json$/);
+});
+
+test("a delayed native refresh cannot replace an edit saved in the meantime", async t => {
+  const { page, server } = await setup(t);
+  const old = await server.state();
+  await edit(page, "two");
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/state", async route => {
+    if (route.request().method() !== "GET") return route.continue();
+    await gate;
+    await route.fulfill({ json: old });
+  });
+  const refresh = page.waitForRequest(r => r.url().endsWith("/api/state") && r.method() === "GET");
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("promptKeeperLibraryShown", { detail: { promptId: "one" } })));
+  assert.equal((await refresh).headers()["if-none-match"], old.revision);
+  await saveAfter(page, () => page.fill("#contentInput", "This edit came after the refresh."));
+  const finished = page.waitForEvent("requestfinished", r => r.url().endsWith("/api/state") && r.method() === "GET");
+  release();
+  await finished;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  assert.equal(await page.locator("#contentInput").isVisible(), true);
+  await page.click("#useModeBtn");
+  assert.equal(await page.locator("#renderedPrompt").innerText(), "This edit came after the refresh.");
 });
 
 test("native library handoff refreshes new prompts after a prior launcher selection", async t => {

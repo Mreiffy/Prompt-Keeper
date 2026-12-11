@@ -57,6 +57,16 @@ test("the copied MCP configuration runs read-only prompt discovery, rendering, a
   assert.equal(filled.result.content[0].text, templated.result.messages[0].content.text);
   assert.equal(trashed.result.isError, true);
   assert.ok(!JSON.stringify([listed,searched,templated,filled]).includes("First note"));
+
+  const changes = Array.from({ length: 50 }, (_, i) => ({ id: "page-" + i, title: "Zebra " + String(i).padStart(2, "0"), content: "Page {{number}}" }));
+  const added = await fetch(server.base + "/api/state", { method: "PUT", headers: mutationHeaders(await server.state()), body: JSON.stringify({ changes }) });
+  assert.equal(added.status, 200);
+  const [first, last] = call([["prompts/list", {}], ["prompts/list", { cursor: "50" }]]);
+  assert.equal(first.result.prompts.length, 50);
+  assert.equal(first.result.nextCursor, "50");
+  assert.deepEqual(last.result.prompts.map(p => p.title), ["Zebra 48", "Zebra 49"]);
+  assert.equal(last.result.nextCursor, undefined);
+  assert.deepEqual(last.result.prompts[1].arguments, [{ name: "number", required: true }]);
 });
 
 test("encrypted vault writes are revision-checked independently of library state", async t => {

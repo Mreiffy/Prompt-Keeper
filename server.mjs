@@ -197,33 +197,38 @@ function normalizeStore(raw) {
 
 const sharedRequest = sharedBanksClient(DATA_DIR);
 const storage = new LibraryStorage(DATA_DIR, { normalize: normalizeStore, starter: starterStore });
-function readStoreRecord() {
+function readStoreRecord(ids) {
   try {
-    return storage.read();
+    return storage.read(ids);
   } catch {
     throw new HttpError(500, "The library cannot be read. It was not overwritten. Open Backups to recover it.");
   }
 }
 
-function writeStore(store, expectedRevision) {
+function writeStore(store, expectedRevision, compact = false) {
   if (!expectedRevision) throw new HttpError(428, "Reload the app before saving. A library revision is required.");
-  const current = readStoreRecord();
-  if (expectedRevision !== current.revision) throw new HttpError(409, "The library changed in another window.");
+  let changes;
   if (Array.isArray(store?.changes)) {
-    const changes = new Map();
+    changes = new Map();
     for (const prompt of store.changes) {
       if (!prompt || typeof prompt.id !== "string" || changes.has(prompt.id)) throw new HttpError(422, "Invalid prompt changes.");
       changes.set(prompt.id, prompt);
     }
+  }
+  // Legacy IDs that normalize to a different value require whole-library deduplication.
+  const partial = compact && Boolean(changes) && store.changes.every(p => p.id && p.id.length <= 120);
+  const current = readStoreRecord(partial ? [...changes.keys()] : undefined);
+  if (expectedRevision !== current.revision) throw new HttpError(409, "The library changed in another window.");
+  const priorById = new Map(current.store.prompts.map(prompt => [prompt.id, prompt]));
+  if (changes) {
     const prompts = current.store.prompts.map(prompt => changes.get(prompt.id) || prompt);
-    for (const [id, prompt] of changes) if (!prompts.some(item => item.id === id)) prompts.push(prompt);
+    for (const [id, prompt] of changes) if (!priorById.has(id)) prompts.push(prompt);
     store = { version: 2, prompts };
   }
   if (!store || !Array.isArray(store.prompts) || store.prompts.length > 5000 || store.prompts.some((p) => !p || typeof p !== "object" || Array.isArray(p) || typeof p.content !== "string" || typeof p.title !== "string" || p.content.length > 200000 || p.title.length > 180 || (typeof p.notes === "string" && p.notes.length > 20000))) {
     throw new HttpError(422, "Invalid prompt library. Check prompt names, content, and size limits.");
   }
   const normalized = normalizeStore(store);
-  const priorById = new Map(current.store.prompts.map((prompt) => [prompt.id, prompt]));
   const fields = ["title", "content", "collection", "tags", "notes"];
   for (const prompt of normalized.prompts) {
     const previous = priorById.get(prompt.id);
@@ -242,8 +247,18 @@ function writeStore(store, expectedRevision) {
     }
   }
   storage.dailyBackup();
-  try { return storage.write(normalized, expectedRevision); }
-  catch (error) { if (error.status === 409) throw new HttpError(409, error.message); throw error; }
+  let record;
+  try { record = storage.write(normalized, expectedRevision, { partial }); }
+  catch (error) {
+    if (error.status === 409 || error.status === 422) throw new HttpError(error.status, error.message);
+    throw error;
+  }
+  if (!partial) return record;
+  for (const prompt of record.store.prompts) {
+    const known = new Set(priorById.get(prompt.id)?.versions.map(version => version.id));
+    prompt.versions = prompt.versions.map(version => known.has(version.id) ? { id: version.id } : version);
+  }
+  return { revision: record.revision, changes: record.store.prompts };
 }
 
 function sendJson(res, status, payload) {
@@ -460,6 +475,11 @@ async function handleApi(req, res, url) {
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/state") {
+      if (req.headers["if-none-match"] && req.headers["if-none-match"] === storage.revision()) {
+        res.writeHead(304, { ...SECURITY_HEADERS, ETag: req.headers["if-none-match"] });
+        res.end();
+        return;
+      }
       sendJson(res, 200, {
         ...readStoreRecord(),
         meta: {
@@ -546,7 +566,7 @@ async function handleApi(req, res, url) {
 
     if (req.method === "PUT" && url.pathname === "/api/state") {
       const body = await readRequestBody(req);
-      const record = writeStore(JSON.parse(body || "{}"), req.headers["if-match"]);
+      const record = writeStore(JSON.parse(body || "{}"), req.headers["if-match"], req.headers["x-prompt-keeper-response"] === "changes");
       sendJson(res, 200, record);
       return;
     }

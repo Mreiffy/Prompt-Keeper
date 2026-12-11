@@ -170,7 +170,13 @@ function icon(name, className = "") {
 }
 
 function hydrateIcons() {
-  if (window.lucide) window.lucide.createIcons();
+  if (!window.lucide) return;
+  // Only process new placeholders. Existing SVGs also carry data-lucide.
+  const placeholders = document.querySelectorAll("i[data-lucide]");
+  if (!placeholders.length) return;
+  for (const node of placeholders) node.dataset.pendingIcon = node.dataset.lucide;
+  window.lucide.createIcons({ nameAttr: "data-pending-icon" });
+  for (const node of document.querySelectorAll("[data-pending-icon]")) delete node.dataset.pendingIcon;
 }
 
 function showToast(message, action = null) {
@@ -238,13 +244,28 @@ function showRecovery(message, draft = null) {
   state.recoveryDraft = draft;
 }
 
+function promptsById(prompts) {
+  return new Map(prompts.map(prompt => [prompt.id, prompt]));
+}
+
+// Edits replace prompt objects. Unchanged prompts and immutable history can share the saved snapshot.
+function changedPrompts() {
+  const base = promptsById(state.basePrompts);
+  return state.prompts.filter(prompt => prompt !== base.get(prompt.id)).map(prompt => ({
+    prompt, previous: base.get(prompt.id),
+  }));
+}
+
 function persistDraft() {
   try {
-    const compact = prompt => {
-      const saved = new Set(state.basePrompts.find(item => item.id === prompt.id)?.versions?.map(version => version.id));
-      return { ...prompt, versions: (prompt.versions || []).map(version => saved.has(version.id) ? { id: version.id } : version) };
-    };
-    localStorage.setItem(DRAFT_KEY, JSON.stringify({ prompts: state.prompts.map(compact), basePrompts: state.basePrompts.map(compact), revision: state.serverRevision, selectedId: state.selectedId, savedAt: Date.now() }));
+    const prompts = [], basePrompts = [];
+    for (const { prompt, previous } of changedPrompts()) {
+      if (!previous) { prompts.push(prompt); continue; }
+      const saved = new Set(previous.versions.map(version => version.id));
+      prompts.push({ ...prompt, versions: prompt.versions.map(version => saved.has(version.id) ? { id: version.id } : version) });
+      basePrompts.push({ ...previous, versions: previous.versions.map(version => ({ id: version.id })) });
+    }
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ prompts, basePrompts, revision: state.serverRevision, selectedId: state.selectedId, savedAt: Date.now() }));
     state.draftAvailable = true;
   } catch {
     state.draftAvailable = false;
@@ -254,12 +275,11 @@ function persistDraft() {
 
 // Three-way merging keeps independent tab edits; conflicting prompt edits need a decision.
 function mergePrompts(base, local, remote) {
-  const byId = (items) => new Map(items.map((item) => [item.id, item]));
-  const before = byId(base), ours = byId(local), theirs = byId(remote);
+  const before = promptsById(base), ours = promptsById(local), theirs = promptsById(remote);
   const prompts = [], conflicts = [];
   for (const id of new Set([...ours.keys(), ...theirs.keys()])) {
     const b = before.get(id), l = ours.get(id), r = theirs.get(id);
-    const same = (a, c) => JSON.stringify(a) === JSON.stringify(c);
+    const same = (a, c) => a === c || JSON.stringify(a) === JSON.stringify(c);
     if (same(l, b)) { if (r) prompts.push(r); }
     else if (same(r, b) || same(l, r)) { if (l) prompts.push(l); }
     else { if (r) prompts.push(r); if (l) conflicts.push(l); }
@@ -267,9 +287,9 @@ function mergePrompts(base, local, remote) {
   return { prompts, conflicts };
 }
 
-function hydrateDraft(prompts, canonical) {
+function restoreVersions(prompts, canonical) {
   return prompts.map(prompt => {
-    const versions = new Map((canonical.find(item => item.id === prompt.id)?.versions || []).map(version => [version.id, version]));
+    const versions = new Map((canonical.get(prompt.id)?.versions || []).map(version => [version.id, version]));
     return { ...prompt, versions: (prompt.versions || []).map(version => versions.get(version.id) || version) };
   });
 }
@@ -286,10 +306,13 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+const timestampFormat = new Intl.DateTimeFormat(undefined, {
+  year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short",
+});
 function fullTimestamp(value) {
   const date = new Date(value);
   if (!value || Number.isNaN(date.getTime())) return "Not recorded";
-  return date.toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
+  return timestampFormat.format(date);
 }
 
 function collectionColor(name) {
@@ -363,6 +386,20 @@ function sortedPrompts(prompts) {
   return sorted;
 }
 
+const searchIndex = new WeakMap();
+function matchesTerms(prompt, terms, includeNotes = false) {
+  if (!terms.length) return true;
+  let entry = searchIndex.get(prompt);
+  if (!entry) {
+    entry = {
+      text: [prompt.title, prompt.collection, prompt.content, ...prompt.tags].join("\n").toLowerCase(),
+      notes: (prompt.notes || "").toLowerCase(),
+    };
+    searchIndex.set(prompt, entry);
+  }
+  return terms.every(term => entry.text.includes(term) || (includeNotes && entry.notes.includes(term)));
+}
+
 function filterPrompts() {
   const terms = state.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return sortedPrompts(
@@ -377,8 +414,7 @@ function filterPrompts() {
           if (!prompt.tags.includes(tag)) return false;
         }
       }
-      const corpus = [prompt.title, prompt.collection, prompt.content, prompt.notes, prompt.tags.join(" ")].join("\n").toLowerCase();
-      return terms.every((term) => corpus.includes(term));
+      return matchesTerms(prompt, terms, true);
     }),
   );
 }
@@ -498,10 +534,11 @@ function refreshUsePreview() {
   $("#useInChat").disabled = empty;
   els.copyPromptBtn.classList.remove("copied");
   els.copyPromptBtn.innerHTML = `${icon("copy")}<span>${isCommand(selectedPrompt()) ? "Copy command" : "Copy prompt"}</span>`;
-  els.renderedPrompt.textContent = renderedPrompt();
+  const text = renderedPrompt();
+  els.renderedPrompt.textContent = text;
   els.commandPreview.textContent = heredocCommand(state.runTool);
   els.previewStats.hidden = isCommand(selectedPrompt());
-  els.previewStats.textContent = `${renderedPrompt().trim().split(/\s+/).filter(Boolean).length} words`;
+  els.previewStats.textContent = `${text.trim().split(/\s+/).filter(Boolean).length} words`;
   hydrateIcons();
 }
 function readyToUse() {
@@ -566,7 +603,7 @@ function updatePrompt(id, patch) {
   if (edited && !Object.hasOwn(patch, "versions") && Date.now() - (state.historyAt.get(id) || 0) > 60000) {
     const previous = { ...promptSnapshot(current, "Before editing"), sessionId: normalizedPatch.editSessionId };
     const versions = current.versions || [];
-    if (!sameVersion(previous, versions[0])) current.versions = [previous, ...versions];
+    if (!sameVersion(previous, versions[0])) normalizedPatch.versions = [previous, ...versions];
     state.historyAt.set(id, Date.now());
   }
   state.prompts[index] = {
@@ -575,7 +612,10 @@ function updatePrompt(id, patch) {
     createdAt: current.createdAt,
     updatedAt: edited ? nowIso() : current.updatedAt,
   };
-  if (id === state.selectedId) { renderVersions(state.prompts[index]); renderAuditDates(state.prompts[index]); }
+  if (id === state.selectedId) {
+    if (state.prompts[index].versions !== current.versions) renderVersions(state.prompts[index]);
+    renderAuditDates(state.prompts[index]);
+  }
 }
 
 function promptSnapshot(prompt, label = "Saved version") {
@@ -728,9 +768,7 @@ function markPromptUsed(id) {
     lastUsedAt: nowIso(),
     useCount: (prompt.useCount || 0) + 1,
   });
-  renderFilters();
-  renderList();
-  hydrateIcons();
+  if (!LAUNCHER_MODE) { renderFilters(); renderList(); hydrateIcons(); }
   scheduleSave();
 }
 
@@ -739,7 +777,7 @@ function nativeMessage(body) { window.webkit?.messageHandlers?.promptKeeper?.pos
 function launcherMatches() {
   const query = $("#launcherSearch").value.trim().toLowerCase();
   const terms = query.split(/\s+/).filter(Boolean);
-  return sortedPrompts(state.prompts.filter(prompt => !prompt.deletedAt && terms.every(term => [prompt.title, prompt.collection, prompt.content, ...prompt.tags].join("\n").toLowerCase().includes(term))))
+  return sortedPrompts(state.prompts.filter(prompt => !prompt.deletedAt && matchesTerms(prompt, terms)))
     .map((prompt, index) => ({ prompt, score: query && prompt.title.toLowerCase().startsWith(query) ? 2 : query && prompt.title.toLowerCase().includes(query) ? 1 : 0, index }))
     .sort((a, b) => b.score - a.score || a.index - b.index).slice(0, 30).map(item => item.prompt);
 }
@@ -755,20 +793,37 @@ function renderLauncherResults() {
   hydrateIcons();
 }
 
+let refreshSequence = 0;
 async function refreshLauncher({ force = false } = {}) {
-  if ((!force && state.launcherId) || state.launcherBusy || state.saveRevision !== state.savedRevision) return;
+  if ((!force && state.launcherId) || state.launcherBusy || state.saveInFlight || state.saveRevision !== state.savedRevision) return false;
+  const sequence = ++refreshSequence;
+  const revision = state.serverRevision;
+  const edits = state.saveRevision;
   try {
-    const response = await fetch("/api/state");
-    if (!response.ok) throw new Error("Refresh failed");
-    const payload = await response.json();
-    state.prompts = payload.store.prompts; state.basePrompts = structuredClone(payload.store.prompts);
-    state.serverRevision = payload.revision;
-    setWorkspaceMeta(payload.meta);
-    renderLauncherResults();
-  } catch { $("#launcherStatus").textContent = "Could not refresh. Showing the last loaded library."; }
+    const response = await fetch("/api/state", { headers: { "If-None-Match": revision } });
+    if (response.status !== 304 && !response.ok) throw new Error("Refresh failed");
+    const payload = response.status === 304 ? null : await response.json();
+    // A slow refresh must never replace a newer save or an active edit.
+    if (sequence !== refreshSequence || revision !== state.serverRevision || edits !== state.saveRevision ||
+        (!force && (state.launcherId || !$("#launcherDialog").open))) return false;
+    if (payload) {
+      state.prompts = payload.store.prompts;
+      state.basePrompts = state.prompts.slice();
+      state.serverRevision = payload.revision;
+      setWorkspaceMeta(payload.meta);
+      if (!force) {
+        if (!LAUNCHER_MODE) render();
+        renderLauncherResults();
+      }
+    }
+    return true;
+  } catch {
+    if (sequence === refreshSequence) $("#launcherStatus").textContent = "Could not refresh. Showing the last loaded library.";
+    return false;
+  }
 }
 
-function openLauncher() {
+function openLauncher({ refresh = true } = {}) {
   if (!state.loaded || $("dialog[open]")) return;
   state.launcherId = ""; state.launcherIndex = 0;
   $("#launcherSearchView").hidden = false; $("#launcherPromptView").hidden = true;
@@ -776,7 +831,7 @@ function openLauncher() {
   renderLauncherResults();
   $("#launcherDialog").showModal();
   $("#launcherSearch").focus();
-  void refreshLauncher();
+  if (refresh) void refreshLauncher();
 }
 
 function closeLauncher() {
@@ -931,15 +986,14 @@ async function saveStore() {
   els.retrySaveBtn.hidden = true;
   let succeeded = false;
   try {
-    const changes = state.prompts.flatMap(prompt => {
-      const previous = state.basePrompts.find(item => item.id === prompt.id);
-      if (JSON.stringify(previous) === JSON.stringify(prompt)) return [];
+    const submitted = changedPrompts();
+    const changes = submitted.map(({ prompt, previous }) => {
       const known = new Set(previous?.versions?.map(version => version.id));
-      return [{ ...prompt, versions: (prompt.versions || []).filter(version => !known.has(version.id)) }];
+      return { ...prompt, versions: (prompt.versions || []).filter(version => !known.has(version.id)) };
     });
     const response = await fetch("/api/state", {
       method: "PUT",
-      headers: requestHeaders({ "If-Match": state.serverRevision }),
+      headers: requestHeaders({ "If-Match": state.serverRevision, "X-Prompt-Keeper-Response": "changes" }),
       body: JSON.stringify({ changes }),
     });
     if (response.status === 409 || response.status === 403) {
@@ -957,7 +1011,7 @@ async function saveStore() {
         return;
       }
       state.prompts = merged.prompts;
-      state.basePrompts = structuredClone(latest.store.prompts);
+      state.basePrompts = latest.store.prompts.slice();
       state.serverRevision = latest.revision;
       setWorkspaceMeta(latest.meta);
       succeeded = true;
@@ -968,19 +1022,33 @@ async function saveStore() {
     }
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "Save failed");
-    if (!Array.isArray(payload.store?.prompts)) throw new Error("Invalid save response");
+    let saved = payload.store?.prompts;
+    if (Array.isArray(payload.changes)) {
+      const base = promptsById(state.basePrompts);
+      const updates = restoreVersions(payload.changes, base);
+      for (const prompt of updates) base.set(prompt.id, prompt);
+      saved = [...base.values()];
+      // Preserve typing that followed this request while accepting normalization of other rows.
+      if (revision !== state.saveRevision) {
+        const sent = promptsById(submitted.map(item => item.prompt));
+        state.prompts = state.prompts.map(p => p === sent.get(p.id) ? base.get(p.id) : p);
+      }
+    }
+    if (!Array.isArray(saved) || !payload.revision) throw new Error("Invalid save response");
     // Apply server normalization only when no edits arrived during this request.
     state.savedRevision = revision;
     state.rebaseAttempts = 0;
     state.serverRevision = payload.revision;
-    state.basePrompts = structuredClone(payload.store.prompts);
+    state.basePrompts = saved.slice();
     succeeded = true;
     if (revision === state.saveRevision) {
-      state.prompts = payload.store.prompts;
-      if (selectedPrompt()) { renderVersions(selectedPrompt()); renderAuditDates(selectedPrompt()); }
-      renderFilters();
-      renderList();
-      hydrateIcons();
+      state.prompts = saved;
+      if (!LAUNCHER_MODE) {
+        if (selectedPrompt()) { renderVersions(selectedPrompt()); renderAuditDates(selectedPrompt()); }
+        renderFilters();
+        renderList();
+        hydrateIcons();
+      }
       localStorage.removeItem(DRAFT_KEY);
       if (!state.recoveryDraft) els.recoveryBanner.hidden = true;
       setSaveState("All changes saved");
@@ -1001,11 +1069,11 @@ async function saveStore() {
 }
 
 async function loadStore() {
-  const [response, suggestions] = await Promise.all([fetch("/api/state"), loadSuggestions()]);
+  const [response, suggestions] = await Promise.all([fetch("/api/state"), LAUNCHER_MODE ? [] : loadSuggestions()]);
   if (!response.ok) throw new Error("Unable to load prompt store.");
   const payload = await response.json();
   state.prompts = payload.store.prompts;
-  state.basePrompts = structuredClone(payload.store.prompts);
+  state.basePrompts = state.prompts.slice();
   state.serverRevision = payload.revision;
   state.loaded = true;
   els.newPromptBtn.disabled = false;
@@ -1017,6 +1085,10 @@ async function loadStore() {
   state.cwd = localStorage.getItem("promptKeeper.cwd") || state.meta.defaultCwd || "";
   state.sort = localStorage.getItem("promptKeeper.sort") || "smart";
   state.mode = localStorage.getItem("promptKeeper.mode") || "library";
+  if (LAUNCHER_MODE) {
+    setSaveState("All changes saved");
+    return;
+  }
   state.selectedCollection = localStorage.getItem("promptKeeper.selectedCollection") || "";
   if (state.mode !== "library" && state.mode !== "foundry") state.mode = "library";
   state.selectedId = localStorage.getItem("promptKeeper.selectedId") || state.prompts.find((p) => !p.deletedAt)?.id || "";
@@ -1031,8 +1103,13 @@ async function loadStore() {
       try {
         const draft = JSON.parse(localStorage.getItem(key));
         if (!Array.isArray(draft?.prompts) || !Array.isArray(draft?.basePrompts)) return [];
-        const prompts = hydrateDraft(draft.prompts, state.prompts), basePrompts = hydrateDraft(draft.basePrompts, state.prompts);
-        if (JSON.stringify(prompts) === JSON.stringify(state.prompts)) { localStorage.removeItem(key); return []; }
+        const current = promptsById(state.prompts);
+        const prompts = restoreVersions(draft.prompts, current);
+        const basePrompts = restoreVersions(draft.basePrompts, current);
+        if (prompts.every(prompt => JSON.stringify(prompt) === JSON.stringify(current.get(prompt.id)))) {
+          localStorage.removeItem(key);
+          return [];
+        }
         return [{ ...draft, prompts, basePrompts, key }];
       } catch { return []; }
     }).sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
@@ -1151,6 +1228,52 @@ function setFocusMode(enabled) {
   hydrateIcons();
 }
 
+// Keep only the visible page. Reuse unchanged cards while typing, searching and sorting.
+let visibleCards = new Map();
+function makeCard(prompt) {
+  const needsInputs = itemVariables(prompt).length > 0;
+  const template = document.createElement("template");
+  template.innerHTML = `
+    <article class="prompt-card" data-prompt-id="${escapeHtml(prompt.id)}">
+      <button class="card-select" type="button" aria-label="Open ${escapeHtml(prompt.title)}"></button>
+      <span class="card-top">
+        <span class="card-title">${escapeHtml(prompt.title)}</span>
+        ${prompt.favorite ? icon("star", "star-icon") : ""}
+      </span>
+      <span class="card-body">${escapeHtml(prompt.content || "Empty prompt")}</span>
+      <span class="card-bottom"><span class="collection-dot" data-color="${collectionColor(prompt.collection)}"></span><span class="card-collection">${escapeHtml(cleanCollection(prompt.collection))}</span><span>&middot; ${prompt.deletedAt ? "In Trash" : `<time datetime="${escapeHtml(prompt.updatedAt)}" title="Last edited ${escapeHtml(fullTimestamp(prompt.updatedAt))}">${escapeHtml(relativeDate(prompt.updatedAt))}</time>`}</span></span>
+      ${prompt.deletedAt ? "" : `<button class="card-quick" type="button" title="${isCommand(prompt) ? "Copy command" : needsInputs ? "Fill in prompt" : "Copy prompt"}" aria-label="Use ${escapeHtml(prompt.title)}" data-copy-prompt-id="${escapeHtml(prompt.id)}">${icon(needsInputs ? "arrow-up-right" : "copy")}</button>`}
+    </article>
+  `;
+  return template.content.firstElementChild;
+}
+
+function renderCards(prompts) {
+  const next = new Map();
+  const visible = new Set(prompts);
+  for (const [prompt, card] of visibleCards) if (!visible.has(prompt)) card.remove();
+  prompts.forEach((prompt, index) => {
+    const card = visibleCards.get(prompt) || makeCard(prompt);
+    next.set(prompt, card);
+    const active = prompt.id === state.selectedId;
+    if (card.classList.contains("active") !== active) {
+      card.classList.toggle("active", active);
+      const button = card.querySelector(".card-select");
+      if (active) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+    }
+    const time = card.querySelector("time");
+    if (time) {
+      const label = relativeDate(prompt.updatedAt);
+      if (time.textContent !== label) time.textContent = label;
+    }
+    const current = els.promptList.children[index];
+    if (card !== current) els.promptList.insertBefore(card, current || null);
+  });
+  while (els.promptList.children.length > prompts.length) els.promptList.lastElementChild.remove();
+  visibleCards = next;
+}
+
 function renderList() {
   const commands = state.mode === "library" && state.view === "commands";
   els.newPromptBtn.querySelector("span").textContent = commands ? "New command" : "New prompt";
@@ -1170,6 +1293,7 @@ function renderList() {
   els.foundryToggleBtn.classList.toggle("active", state.mode === "foundry");
 
   if (state.mode === "foundry") {
+    visibleCards.clear();
     renderSuggestionList();
     return;
   }
@@ -1183,23 +1307,7 @@ function renderList() {
     state.variables = Object.create(null);
   }
   els.resultCount.textContent = String(prompts.length);
-  els.promptList.innerHTML =
-    prompts.slice(0, state.listLimit)
-      .map((prompt) => {
-        return `
-          <article class="prompt-card ${prompt.id === state.selectedId ? "active" : ""}" data-prompt-id="${escapeHtml(prompt.id)}">
-            <button class="card-select" type="button" aria-label="Open ${escapeHtml(prompt.title)}" ${prompt.id === state.selectedId ? 'aria-current="true"' : ""}></button>
-            <span class="card-top">
-              <span class="card-title">${escapeHtml(prompt.title)}</span>
-              ${prompt.favorite ? icon("star", "star-icon") : ""}
-            </span>
-            <span class="card-body">${escapeHtml(prompt.content || "Empty prompt")}</span>
-            <span class="card-bottom"><span class="collection-dot" data-color="${collectionColor(prompt.collection)}"></span><span class="card-collection">${escapeHtml(cleanCollection(prompt.collection))}</span><span>&middot; ${prompt.deletedAt ? "In Trash" : `<time datetime="${escapeHtml(prompt.updatedAt)}" title="Last edited ${escapeHtml(fullTimestamp(prompt.updatedAt))}">${escapeHtml(relativeDate(prompt.updatedAt))}</time>`}</span></span>
-            ${prompt.deletedAt ? "" : `<button class="card-quick" type="button" title="${isCommand(prompt) ? "Copy command" : itemVariables(prompt).length ? "Fill in prompt" : "Copy prompt"}" aria-label="Use ${escapeHtml(prompt.title)}" data-copy-prompt-id="${escapeHtml(prompt.id)}">${icon(itemVariables(prompt).length ? "arrow-up-right" : "copy")}</button>`}
-          </article>
-        `;
-      })
-      .join("");
+  renderCards(prompts.slice(0, state.listLimit));
   if (!prompts.length) {
     if (filters.length) {
       els.promptList.innerHTML = `<div class="search-empty">${icon("search")}<strong>No matching ${commands ? "commands" : "prompts"}</strong><p>Try another search or clear your filters.</p><button class="btn ghost" data-empty-action="clear">Clear search &amp; filters</button></div>`;
@@ -1452,8 +1560,6 @@ function renderDetail() {
   renderOptimizerBrief(prompt);
   renderVariables(prompt);
   renderVersions(prompt);
-  els.renderedPrompt.textContent = renderedPrompt();
-  els.commandPreview.textContent = heredocCommand(state.runTool);
   els.codexModeBtn.classList.toggle("active", state.runTool === "codex-exec");
   els.claudeModeBtn.classList.toggle("active", state.runTool === "claude-print");
   els.codexModeBtn.setAttribute("aria-pressed", String(state.runTool === "codex-exec"));
@@ -1789,7 +1895,8 @@ async function importStore(file) {
     return true;
   });
   if (!additions.length) { showToast("No new prompts. Your library is already up to date."); return; }
-  if (new TextEncoder().encode(JSON.stringify([...state.prompts, ...additions])).length > 7_500_000) { showToast("This import exceeds the library size limit. Import a smaller file."); return; }
+  if (state.prompts.length + additions.length > 5000) { showToast("The library can hold up to 5,000 prompts."); return; }
+  if (new TextEncoder().encode(JSON.stringify({ changes: additions })).length > 7_500_000) { showToast("This import is too large. Import a smaller file."); return; }
   if (!await confirmAction("Import prompts?", `Add ${additions.length} prompt${additions.length === 1 ? "" : "s"} to your library? Existing prompts will be kept.`, "Import prompts")) return;
   state.prompts.push(...additions);
   state.variables = Object.create(null);
@@ -2211,12 +2318,23 @@ $("#launcherLibraryBtn").addEventListener("click", () => {
 });
 $("#launcherSearch").addEventListener("input", () => { state.launcherIndex = 0; renderLauncherResults(); });
 $("#launcherSearch").addEventListener("keydown", event => {
-  const matches = launcherMatches();
-  if (["ArrowDown", "ArrowUp"].includes(event.key)) {
-    event.preventDefault(); state.launcherIndex = Math.max(0, Math.min(matches.length - 1, state.launcherIndex + (event.key === "ArrowDown" ? 1 : -1)));
-    renderLauncherResults(); $(`#launcher-result-${state.launcherIndex}`)?.scrollIntoView({ block: "nearest" });
+  if (event.isComposing || !["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
+  const options = $("#launcherResults").children;
+  const current = options[state.launcherIndex];
+  if (!current) return;
+  event.preventDefault();
+  if (event.key === "Enter") {
+    selectLauncherPrompt(current.dataset.launcherId);
+    return;
   }
-  if (event.key === "Enter" && matches[state.launcherIndex]) { event.preventDefault(); selectLauncherPrompt(matches[state.launcherIndex].id); }
+  const step = event.key === "ArrowDown" ? 1 : -1;
+  const next = options[state.launcherIndex + step];
+  if (!next) return;
+  state.launcherIndex += step;
+  current.setAttribute("aria-selected", "false");
+  next.setAttribute("aria-selected", "true");
+  event.currentTarget.setAttribute("aria-activedescendant", next.id);
+  next.scrollIntoView({ block: "nearest" });
 });
 $("#launcherResults").addEventListener("click", event => { const result = event.target.closest("[data-launcher-id]"); if (result) selectLauncherPrompt(result.dataset.launcherId); });
 $("#launcherBackBtn").addEventListener("click", () => { state.launcherId = ""; $("#launcherSearchView").hidden = false; $("#launcherPromptView").hidden = true; renderLauncherResults(); $("#launcherSearch").focus(); });
@@ -2247,7 +2365,7 @@ window.addEventListener("promptKeeperLauncherShown", () => {
 window.addEventListener("focus", () => { if ($("#launcherDialog").open) { if (!state.launcherId) $("#launcherSearch").focus(); void refreshLauncher(); } });
 window.addEventListener("promptKeeperLibraryShown", async event => {
   if (state.saveRevision !== state.savedRevision || state.saveInFlight || $("dialog[open]")) return;
-  await refreshLauncher({ force: true });
+  if (!await refreshLauncher({ force: true }) || $("dialog[open]")) return;
   const id = event.detail?.promptId;
   if (!openLibraryItem(id)) render();
 });
@@ -2286,7 +2404,7 @@ els.recoverDraftBtn.addEventListener("click", async () => {
     const merged = mergePrompts(draft.basePrompts, draft.prompts, latest.store.prompts);
     const copies = merged.conflicts.map((p) => ({ ...p, id: uid(), title: `${p.title.slice(0, 168)} (recovered)`, deletedAt: "", updatedAt: nowIso() }));
     state.prompts = [...copies, ...merged.prompts];
-    state.basePrompts = structuredClone(latest.store.prompts);
+    state.basePrompts = latest.store.prompts.slice();
     state.serverRevision = latest.revision;
     setWorkspaceMeta(latest.meta);
     state.selectedId = copies[0]?.id || draft.selectedId || state.selectedId;
@@ -2338,9 +2456,9 @@ els.searchInput.addEventListener("input", () => {
   state.editing = false;
   state.listLimit = 60;
   state.search = els.searchInput.value;
-  renderFilters();
+  const previous = state.selectedId;
   renderList();
-  renderDetail();
+  if (state.mode === "foundry" || state.selectedId !== previous || !els.editView.hidden) renderDetail();
   hydrateIcons();
 });
 
@@ -2386,6 +2504,7 @@ els.titleInput.addEventListener("input", () => {
   els.useTitle.textContent = els.titleInput.value.trim() || "Untitled prompt";
   renderPromptBrief(selectedPrompt());
   renderList();
+  hydrateIcons();
   scheduleSave();
 });
 
@@ -2396,6 +2515,7 @@ els.collectionInput.addEventListener("input", () => {
   renderPromptBrief(selectedPrompt());
   renderFilters();
   renderList();
+  hydrateIcons();
   scheduleSave();
 });
 
@@ -2441,8 +2561,6 @@ els.contentInput.addEventListener("input", () => {
   renderPromptBrief(updated);
   renderOptimizerBrief(updated);
   renderVariables(updated);
-  els.renderedPrompt.textContent = renderedPrompt();
-  els.commandPreview.textContent = heredocCommand(state.runTool);
   refreshUsePreview();
   renderList();
   hydrateIcons();
@@ -2486,8 +2604,6 @@ els.variableFields.addEventListener("input", (event) => {
   const target = event.target;
   if (!(target instanceof HTMLInputElement) || !target.dataset.var) return;
   state.variables[target.dataset.var] = target.value;
-  els.renderedPrompt.textContent = renderedPrompt();
-  els.commandPreview.textContent = heredocCommand(state.runTool);
   refreshUsePreview();
 });
 
@@ -2704,7 +2820,7 @@ setupSharedBanks({
 });
 setupVault({ copyText, confirmAction, downloadJson });
 loadStore().then(() => {
-  if (LAUNCHER_MODE) openLauncher();
+  if (LAUNCHER_MODE) openLauncher({ refresh: false });
   else {
     const url = new URL(location.href);
     if (url.searchParams.has("prompt")) {

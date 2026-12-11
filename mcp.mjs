@@ -16,16 +16,22 @@ const tools = [
     inputSchema: { type: "object", properties: { id: { type: "string" }, values: { type: "object", additionalProperties: { type: "string" } } }, required: ["id"], additionalProperties: false } },
 ].map(tool => ({ ...tool, annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } }));
 
-function library() {
+function promptName(row) {
+  const slug = row.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 70) || "prompt";
+  return slug + "-" + createHash("sha256").update(row.id).digest("hex").slice(0, 12);
+}
+
+function library({ id, offset } = {}) {
   let db;
   try {
     db = new DatabaseSync(path.join(directory, "library.sqlite"), { readOnly: true });
-    const rows = db.prepare("SELECT id, json_extract(payload,'$.title') AS title, json_extract(payload,'$.content') AS content, json_extract(payload,'$.kind') AS kind, json_extract(payload,'$.collection') AS collection, json_extract(payload,'$.tags') AS tags FROM prompts WHERE coalesce(json_extract(payload,'$.deletedAt'),'')='' ORDER BY title COLLATE NOCASE, id").all();
-    return rows.map(row => {
-      const slug = row.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 70) || "prompt";
-      const name = slug + "-" + createHash("sha256").update(row.id).digest("hex").slice(0, 12);
-      return { ...row, name, tags: JSON.parse(row.tags || "[]"), variables: itemVariables(row) };
-    });
+    const sql = `SELECT id, json_extract(payload,'$.title') AS title, json_extract(payload,'$.content') AS content,
+      json_extract(payload,'$.kind') AS kind, json_extract(payload,'$.collection') AS collection,
+      json_extract(payload,'$.tags') AS tags FROM prompts WHERE coalesce(json_extract(payload,'$.deletedAt'),'')=''`;
+    if (id !== undefined) return db.prepare(sql + " AND id=?").all(id);
+    const ordered = sql + " ORDER BY title COLLATE NOCASE, id";
+    if (offset !== undefined) return db.prepare(ordered + " LIMIT 51 OFFSET ?").all(offset);
+    return db.prepare(ordered).all();
   } catch { throw Object.assign(new Error("Open Prompt Keeper first and use the data directory from Workspace settings → Copy MCP config."), { code: -32603 }); }
   finally { db?.close(); }
 }
@@ -33,7 +39,7 @@ function invalid(message) { throw Object.assign(new Error(message), { code: -326
 function render(prompt, values) {
   if (!prompt) invalid("Saved prompt not found.");
   if (!values || typeof values !== "object" || Array.isArray(values) || Object.values(values).some(v => typeof v !== "string")) invalid("Supply text values for the prompt inputs.");
-  const missing = prompt.variables.filter(key => !Object.hasOwn(values, key) || !values[key].trim());
+  const missing = itemVariables(prompt).filter(key => !Object.hasOwn(values, key) || !values[key].trim());
   if (missing.length) invalid("Fill these prompt inputs: " + missing.join(", "));
   return itemText(prompt, values);
 }
@@ -49,12 +55,18 @@ function handle(method, params) {
       if (params.name === "search_prompts") {
         if (args.query !== undefined && typeof args.query !== "string") invalid("Use a text search query.");
         const terms = (args.query || "").toLowerCase().split(/\s+/).filter(Boolean);
-        const hits = library().filter(p => terms.every(term => [p.title, p.collection, ...p.tags, p.content].join("\n").toLowerCase().includes(term)));
-        const matches = hits.slice(0, 50).map(({ id, title, collection, tags, variables }) => ({ id, title, collection, tags, variables }));
+        const hits = library().filter(p => {
+          if (!terms.length) return true;
+          const text = [p.title, p.collection, ...JSON.parse(p.tags || "[]"), p.content].join("\n").toLowerCase();
+          return terms.every(term => text.includes(term));
+        });
+        const matches = hits.slice(0, 50).map(p => ({
+          id: p.id, title: p.title, collection: p.collection, tags: JSON.parse(p.tags || "[]"), variables: itemVariables(p),
+        }));
         return { content: [text(JSON.stringify({ matches, total: hits.length }))] };
       }
       if (params.name !== "get_prompt") invalid("Unknown tool.");
-      const prompt = library().find(p => p.id === args.id);
+      const prompt = typeof args.id === "string" ? library({ id: args.id })[0] : null;
       try {
         if (!prompt) invalid("Saved prompt not found.");
         return { content: [text(args.values === undefined ? prompt.content : render(prompt, args.values))] };
@@ -63,13 +75,13 @@ function handle(method, params) {
     case "prompts/list": {
       const offset = Number(params.cursor ?? 0);
       if (!Number.isSafeInteger(offset) || offset < 0) invalid("Invalid cursor.");
-      const prompts = library(), page = prompts.slice(offset, offset + 50);
-      return { prompts: page.map(p => ({ name: p.name, title: p.title, description: p.title + " · " + p.collection,
-        arguments: p.variables.map(name => ({ name, required: true })) })),
-        ...(offset + page.length < prompts.length ? { nextCursor: String(offset + page.length) } : {}) };
+      const prompts = library({ offset }), page = prompts.slice(0, 50);
+      return { prompts: page.map(p => ({ name: promptName(p), title: p.title, description: p.title + " · " + p.collection,
+        arguments: itemVariables(p).map(name => ({ name, required: true })) })),
+        ...(page.length < prompts.length ? { nextCursor: String(offset + page.length) } : {}) };
     }
     case "prompts/get": {
-      const prompt = library().find(p => p.name === params.name);
+      const prompt = library().find(p => promptName(p) === params.name);
       const content = render(prompt, params.arguments ?? {});
       return { description: prompt.title, messages: [{ role: "user", content: text(content) }] };
     }
