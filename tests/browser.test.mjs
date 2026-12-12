@@ -1140,8 +1140,9 @@ test("two separate desktop libraries can connect, invite a friend, and edit a sh
   await click(B,"Refresh"); await panel(B).getByText("View only").waitFor();
   assert.equal(await panel(B).getByRole("button",{name:"Add prompt"}).count(),0);
   await panel(B).getByRole("button",{name:/Company brief/}).first().click();
+  await panel(B).getByRole("button",{name:"Save to my library"}).waitFor();
   assert.equal(await panel(B).getByRole("button",{name:"Edit",exact:true}).count(),0);
-  await click(B,"‹ Back");
+  await click(B,"‹ Back"); await panel(B).getByText("View only").waitFor();
   host.env.SHARING_ENABLED="0";
   await click(B,"Refresh"); await panel(B).getByText("The sharing service is turned off.").waitFor();
   await click(B,"Disconnect this computer"); await B.click("#confirmAcceptBtn");
