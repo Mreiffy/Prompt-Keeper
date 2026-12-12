@@ -355,9 +355,25 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
             let ok = pasteboard.setString(text, forType: .string)
+            if ok, body["clearPrivate"] as? Bool == true {
+                let copied = pasteboard.changeCount
+                DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
+                    if NSPasteboard.general.changeCount == copied { NSPasteboard.general.clearContents() }
+                }
+            }
             let detail: [String: Any] = ["requestId": requestID, "ok": ok]
             if let json = try? JSONSerialization.data(withJSONObject: detail), let string = String(data: json, encoding: .utf8) {
                 webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('promptKeeperCopy',{detail:\(string)}))", completionHandler: nil)
+            }
+        case "chooseBackupFolder":
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.canCreateDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.begin { response in
+                guard response == .OK, let path = panel.url?.path else { return }
+                webView.callAsyncJavaScript("document.getElementById('backupFolder').value = folder", arguments: ["folder": path], in: nil, in: .page) { _ in }
             }
         case "export":
             guard let requestID = body["requestId"] as? String, requestID.count <= 120 else { return }

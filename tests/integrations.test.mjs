@@ -44,13 +44,27 @@ test("the copied MCP configuration runs read-only prompt discovery, rendering, a
   };
   const [init, listed, searched] = call([["initialize", {protocolVersion:"2025-06-18"}],["prompts/list", {}],["tools/call", {name:"search_prompts", arguments:{query:"company"}}]]);
   assert.equal(init.result.protocolVersion,"2025-06-18");
-  assert.equal(listed.result.prompts.length,2); const prompt = listed.result.prompts.find(p => p.title === "Company brief");
+  assert.equal(listed.result.prompts.length,1);
+  const setAccess = async (mode, ids = []) => {
+    const result = await fetch(server.base + "/api/agent-access", { method:"PUT", headers:mutationHeaders(saved), body:JSON.stringify({mode,ids}) });
+    assert.equal(result.status, 200);
+  };
+  await setAccess("off");
+  const [off, blocked] = call([["prompts/list",{}],["tools/call",{name:"get_prompt",arguments:{id:"one"}}]]);
+  assert.deepEqual(off.result.prompts, []);
+  assert.equal(blocked.result.isError, true);
+  await setAccess("selected", ["three","two"]);
+  const [chosen, hidden] = call([["prompts/list",{}],["tools/call",{name:"search_prompts",arguments:{query:"company"}}]]);
+  assert.equal(chosen.result.prompts.length, 1);
+  assert.equal(JSON.parse(hidden.result.content[0].text).total, 0);
+  const prompt = listed.result.prompts.find(p => p.title === "Company brief");
   assert.deepEqual(prompt.arguments.map(a => a.name),["company","audience"]);
-  const snippet = listed.result.prompts.find(p => p.title === "Print literally");
+  const snippet = chosen.result.prompts.find(p => p.title === "Print literally");
   assert.deepEqual(snippet.arguments, []);
   const [literal] = call([["prompts/get", { name: snippet.name, arguments: { "a-z": "keep literal" } }]]);
   assert.equal(literal.result.messages[0].content.text, command);
   assert.equal(JSON.parse(searched.result.content[0].text).matches[0].id,"one");
+  await setAccess("regular");
   const values = { company:"Acme", audience:"readers" };
   const [templated, filled, trashed] = call([["prompts/get",{name:prompt.name,arguments:values}],["tools/call",{name:"get_prompt",arguments:{id:"one",values}}],["tools/call",{name:"get_prompt",arguments:{id:"two"}}]]);
   assert.match(templated.result.messages[0].content.text,/Research Acme for readers/);
@@ -58,15 +72,26 @@ test("the copied MCP configuration runs read-only prompt discovery, rendering, a
   assert.equal(trashed.result.isError, true);
   assert.ok(!JSON.stringify([listed,searched,templated,filled]).includes("First note"));
 
-  const changes = Array.from({ length: 50 }, (_, i) => ({ id: "page-" + i, title: "Zebra " + String(i).padStart(2, "0"), content: "Page {{number}}" }));
+  const changes = Array.from({ length: 51 }, (_, i) => ({ id: "page-" + i, title: "Zebra " + String(i).padStart(2, "0"), content: "Page {{number}}" }));
   const added = await fetch(server.base + "/api/state", { method: "PUT", headers: mutationHeaders(await server.state()), body: JSON.stringify({ changes }) });
   assert.equal(added.status, 200);
   const [first, last] = call([["prompts/list", {}], ["prompts/list", { cursor: "50" }]]);
   assert.equal(first.result.prompts.length, 50);
   assert.equal(first.result.nextCursor, "50");
-  assert.deepEqual(last.result.prompts.map(p => p.title), ["Zebra 48", "Zebra 49"]);
+  assert.deepEqual(last.result.prompts.map(p => p.title), ["Zebra 49", "Zebra 50"]);
   assert.equal(last.result.nextCursor, undefined);
   assert.deepEqual(last.result.prompts[1].arguments, [{ name: "number", required: true }]);
+  const letter = { id:"letter", title:"Write a letter", shortcut:"/letter", content:"Dear {{name=Sam}}, use a {{tone=warm|formal}} tone." };
+  const write = await fetch(server.base + "/api/state", { method:"PUT", headers:mutationHeaders(await server.state()), body: JSON.stringify({ changes:[letter] }) });
+  assert.equal(write.status, 200);
+  const [discovered, alias, byId] = call([
+    ["tools/call",{name:"search_prompts",arguments:{query:"/letter"}}],
+    ["prompts/get",{name:"letter"}],
+    ["tools/call",{name:"get_prompt",arguments:{id:"/letter",values:{tone:"formal"}}}]
+  ]);
+  assert.equal(JSON.parse(discovered.result.content[0].text).matches[0].shortcut, "/letter");
+  assert.equal(alias.result.messages[0].content.text,"Dear Sam, use a warm tone.");
+  assert.equal(byId.result.content[0].text,"Dear Sam, use a formal tone.");
 });
 
 test("encrypted vault writes are revision-checked independently of library state", async t => {

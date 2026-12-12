@@ -492,8 +492,31 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
       if (current === view) { finishEditing(view); status("Private prompt saved."); }
     });
   });
+  const clearPrivate = byId("clearPrivateClipboard");
+  const nativeCopy = Boolean(window.webkit?.messageHandlers?.promptKeeper);
+  clearPrivate.checked = localStorage.getItem("promptKeeper.clearPrivate") === "on";
+  byId("clipboardHint").hidden = nativeCopy || !clearPrivate.checked;
+  clearPrivate.onchange = () => {
+    localStorage.setItem("promptKeeper.clearPrivate", clearPrivate.checked ? "on" : "off");
+    byId("clipboardHint").hidden = nativeCopy || !clearPrivate.checked;
+  };
+  let clearTimer;
+  const fingerprint = async text => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).join(".");
+  function scheduleClear(digest) {
+    clearTimeout(clearTimer);
+    clearTimer = setTimeout(async () => {
+      try {
+        if (!document.hasFocus() || !clearPrivate.checked) return;
+        if ((await navigator.permissions.query({ name: "clipboard-read" })).state !== "granted") return;
+        if (await fingerprint(await navigator.clipboard.readText()) === digest) await navigator.clipboard.writeText("");
+      } catch { /* The browser may have revoked clipboard access. */ }
+    }, 60000);
+  }
   byId("vaultCopy").addEventListener("click", () => run(async view => {
-    const copied = await copyText(content.value, "Private prompt");
+    const shouldClear = clearPrivate.checked;
+    const text = content.value;
+    const copied = await copyText(text, "Private prompt", shouldClear);
+    if (copied && shouldClear && !nativeCopy) scheduleClear(await fingerprint(text));
     if (current === view) status(copied ? "Private prompt copied." : "Clipboard unavailable.", !copied);
   }));
   byId("vaultDelete").addEventListener("click", () => run(async view => {

@@ -1,6 +1,7 @@
 index.html
 styles.css
 app.js
+preferences.js
 browser-access.js
 local-access.mjs
 appearance.js
@@ -16,6 +17,8 @@ storage.mjs
 vault-store.mjs
 release.mjs
 mcp.mjs
+agent-access.mjs
+portable-backup.mjs
 package.json
 data/suggestions.json
 vendor/lucide.min.js

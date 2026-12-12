@@ -8,7 +8,7 @@ A local library for reusable prompts and terminal commands, with optional shared
 
 Download the [latest release](https://github.com/Mreiffy/Prompt-Keeper/releases/latest). On **macOS**, unzip the universal app and open **Prompt Keeper.app**. On **Windows x64**, extract the entire ZIP to a folder you’ll keep and open **Prompt Keeper.exe**. Both downloads include Node.js. The Mac app is ad-hoc signed and the Windows launcher is unsigned.
 
-The bottom-right corner shows the installed version. Open **Workspace settings → Check for updates** to compare it with the latest release. The Windows download keeps your library in `%LOCALAPPDATA%\Prompt Keeper\data`. Choose **Quit Prompt Keeper** in Settings before replacing that download. When moving from a source checkout to the Windows download, export your regular library and encrypted vault from the old copy and import them into the new one.
+The bottom-right corner shows the installed version. Turn on **Check GitHub daily for updates** for an optional indicator on the settings button. Automatic checks start off. Open **Workspace settings → Check for updates** to compare it with the latest release. The Windows download keeps your library in `%LOCALAPPDATA%\Prompt Keeper\data`. Choose **Quit Prompt Keeper** in Settings before replacing that download. When moving from a source checkout to the Windows download, export your regular library and encrypted vault from the old copy and import them into the new one.
 
 To run from source on **Linux, macOS, or Windows**, install Node.js 22.13 or newer, clone or download this repository, and run `npm start -- --open` in its folder. On Windows you can also double-click **desktop/Start Prompt Keeper.cmd**. Use `npm start` for a terminal-only launch. Run the same command with `-- --open` in another terminal to open its authorized browser window.
 
@@ -23,8 +23,9 @@ Choose **Workspace settings → Appearance** for Day, Dark, or System. System fo
 Open **Shared banks → Get connection code**. Sign in with ChatGPT in your browser, choose the name your teammates will see, and paste the ten-minute connection code back into the app. Use the same account to reconnect on another computer.
 
 - **Start a bank.** Choose **New bank**, give it a name, then choose **Invite people → Create invitation code**. Send that code to one person. They can join through **Shared banks → Use invitation code**. Invitation codes are single-use and expire after seven days.
+- **Choose access.** New invitations start as Viewer in the app. Viewers can read, copy and save personal copies. Editors can also add, change and remove prompts. Existing members and outstanding invitations keep editing rights. Only the owner can change a role in **Members**, invite people, pause sharing or delete a bank.
 - **Keep a list of teammates.** Use **People → Invite a person** to connect before sharing a bank. Once connected, invite them by name from any bank you own. They can accept or decline in **Shared banks**.
-- **Share a prompt or command.** Open a regular library item’s **Prompt actions → Share to bank**, choose a bank, review the title and text, and choose **Add to bank**. You can also write directly in a bank. Members can fill inputs, copy, edit, and save a personal copy. When two people edit the same revision, the second writer can keep their draft as a separate prompt.
+- **Share a prompt or command.** Open a regular library item’s **Prompt actions → Share to bank**, choose a bank, review the title and text, and choose **Add to bank**. You can also write directly in a bank. Members can fill inputs, copy and save a personal copy. Editors and owners can change the shared item. When two people edit the same revision, the second writer can keep their draft as a separate prompt.
 - **Manage access.** Under **Members**, the owner can **Pause sharing** to immediately block other members and cancel outstanding invitations. **Resume sharing** restores access for current members. You can also remove individual members or delete the bank. Personal copies already saved by a member stay in their library.
 
 Choose **Disconnect** to turn off collaboration on this computer. Disconnecting offline immediately erases the local credential. Reopen Shared banks when online to finish revoking it on the service. On the signed-in connection page, **Manage connected computers → Disconnect all my computers** revokes every device credential and unused connection code on your account. Device credentials expire after 90 days.
@@ -37,9 +38,13 @@ The service operator can shut off all hosted bank access by setting the sharing 
 
 **Agents with local MCP support.** Choose **Use in chat → Copy MCP config** beside a prompt and add the copied server to your MCP client. Claude Desktop and Gemini CLI accept the `mcpServers` JSON shape. For Codex, use `codex mcp add prompt-keeper --env PROMPT_KEEPER_DATA_DIR="<data directory>" -- "<node executable>" "<path to mcp.mjs>"` with the values from that same configuration. Restart the client, then ask it to “find my company brief prompt and fill it for Acme.” The server provides `search_prompts`, `get_prompt`, and MCP prompt templates with named inputs. It reads the regular library directly and can run while the app is closed.
 
+**Control agent access.** Under **Workspace settings → Agent access**, choose **Off**, **All regular prompts**, or **Only items I select**. Regular prompts are available by default. To include a terminal command you must select it explicitly. Restart existing agents after upgrading from an older release to load the new MCP server. Once upgraded, the server checks preferences on each request. This setting controls Prompt Keeper’s MCP answers. It cannot revoke text already received by an agent or limit its independent filesystem access.
+
 **ChatGPT, Grok, Claude, and Gemini.** Select a prompt and fill in any inputs. Choose **Use in chat**, pick a provider, and click **Copy and open chat**. Paste into the chat, review, and send when ready.
 
 **Insert directly into a conversation in Chrome or Edge.** Open **Use in chat → Install extension**. Download and extract the extension ZIP, or use the bundled extension folder on a Mac. On the browser’s extensions page, enable **Developer mode**, choose **Load unpacked**, and select the folder containing `manifest.json`. With Prompt Keeper running, click the chat’s message box, then the extension toolbar icon (or press **Alt/Option+Shift+P**). Select a prompt, fill in any inputs, and choose **Insert in chat**. The extension’s options let you change the default local port, 5179.
+
+**Save a selection.** Highlight text on a regular web page, right-click and choose **Save to Prompt Keeper**. Check the name, text and type before saving. The extension sends the selection to your local capture window without putting it in the URL. If you already installed the unpacked extension, update its folder, reload it and approve the context-menu permission if prompted. Reopen any existing picker.
 
 The picker inserts only the prompt you choose. The MCP tools read regular prompts and exclude Trash, revision history, notes, and the encrypted vault. Neither integration needs a public server or a model-provider API key.
 
@@ -51,6 +56,8 @@ After creating your vault, choose **Use Touch ID on this Mac** or **Use a passke
 
 Inside the unlocked vault, choose **Change password or PIN** and enter your current credential. Your prompts and enrolled device unlock continue to work. Backups created before the change still open with their original password or PIN.
 
+**Clipboard.** Inside Private prompts you can opt to clear private copies after 60 seconds. Keep the app open. The Mac app checks that the clipboard has not changed. Browser windows need focus and clipboard read permission to clear matching text. Clipboard managers and device history may keep copies.
+
 Titles and text are encrypted with AES-256-GCM before being sent to the local server. PBKDF2-SHA-256 with a random salt and 600,000 iterations protects the vault key. Device enrollment uses a separate hardware- or passkey-protected copy of that key. Search, quick launch, JSON exports, and ordinary library backups contain only regular prompts. Inside **Private prompts → Backup and restore**, choose **Back up encrypted vault** to export saved private prompts. Drafts stay in the current profile. To restore, select **Restore from backup** in the vault or on its initial setup screen, then enter the backup’s original password or PIN. Restoring into an existing vault keeps its prompts and skips repeat imports.
 
 ## Library
@@ -60,6 +67,9 @@ Choose **Terminal commands → New command** to save a command. Use **Copy comma
 - New libraries include four prompts in **Essentials**. Use them to deepen a task, weigh a decision, check a claim, or rewrite a draft for its reader. In an existing library, search **Discover** for “Essentials” and add the ones you want.
 - Choose a prompt, fill its blanks, and copy the finished text.
 - Both `{{company}}` and `[COMPANY]` work. Matching names share one input, regardless of case. Square-bracket names must be uppercase; Markdown links remain literal. `[COMPANY's]` uses the same company input and adds the possessive.
+- Use `{{name=Sam}}` for an editable default and `{{tone=Friendly|Formal}}` for a dropdown. The first choice is the default. Reset reapplies defaults. These work in regular prompts, shared banks, Quick Launcher and MCP. Commands stay literal.
+- In **Edit → Organization & notes**, enter a shortcut like `/brief` or pin the item in Quick Launcher. Search by shortcut in the library or extension picker, or ask an MCP agent for `/brief`. An alias is local to Prompt Keeper. Typing one into a chat website on its own does not expand it.
+- When creating a prompt, identical or similar text offers a link to the original and the option to save another copy. Commands only use an exact text check after trimming outer whitespace.
 - Missing inputs are listed and must be filled before copying or running.
 - New prompt opens a small name-and-paste form. Collections, tags, and notes are available in the Edit tab. Existing packs are now called collections; their data is unchanged.
 - Favorites and Recent are at the top of navigation. The default library sort favors favorites, then recent use. Recent always sorts by last use.
@@ -87,7 +97,9 @@ Run `node server.mjs --open` to open an authorized browser. `PORT` or `PROMPT_KE
 - On the first launch after upgrading, the original `prompts.json` is read without modifying it. A verified compressed migration backup is created before database initialization. An incomplete or unreadable existing database is never silently replaced by a starter library.
 - Backups are created automatically on launch and at most once per UTC day while running, checked hourly and before saves. They are compressed, checksum-verified on review, and stored under the data directory in `backups/`. **Back up regular prompts** creates an additional manual snapshot. No dated backups are automatically deleted.
 - Backups > Review shows affected prompt names/counts before restoring. A healthy current library is backed up first; prompts absent from the selected backup remain recoverable in Trash. Existing revision history is retained. If the database is unreadable, recovery preserves the damaged database files in a separate `recovery-original-*` directory. A stale review cannot overwrite newer changes.
-- Backups are on this device, not off-device disaster recovery. Keep an occasional export or copy of the data folder elsewhere. Backup failures are reported; no provider or cloud service is involved.
+- Default backups stay on this device. In **Backups → Encrypted folder backups**, choose an existing folder on another drive or a synced folder, and set a separate password. On Windows or Linux, paste the full path. The app writes a copy immediately and once per UTC day while the local server runs. Your provider handles syncing. No account is required by Prompt Keeper. Turning backups off keeps previous files.
+- Keep your backup password safe. Each `.pkbackup` file contains the regular library and history encrypted with AES-256-GCM. A local public key wraps the file key with RSA-OAEP. The matching private key is encrypted with a password-derived key using scrypt and AES-256-GCM. The password stays out of saved settings. To restore, use **Open an encrypted backup** with the original password and review the changes before confirming. Review saves a local recovery snapshot. The encrypted file limit is 120 MB and the uncompressed limit is 512 MB.
+- **Also save a separate encrypted vault file** is optional. Restore the resulting private JSON file under **Private prompts → Backup and restore** with the vault password or PIN used at the time. Backups exclude device unlock, drafts, MCP access settings and shared-bank credentials.
 - Saved revision records cannot be overwritten or omitted by an incomplete client. Legacy revisions without an original edit timestamp retain their recorded save date; unknown dates are not fabricated.
 - The server binds only to loopback. It checks request Host/Origin, requires an in-memory mutation token, validates payloads, and serves only an explicit public asset list. Prompt data and server source are not static public files.
 - Icons are vendored from Lucide 0.468.0; revision comparisons use vendored jsdiff 9.0.0, with licenses included. No third-party script or font is fetched at runtime.
@@ -98,6 +110,10 @@ Run `node server.mjs --open` to open an authorized browser. `PORT` or `PROMPT_KE
 `npm run build:mac` assembles and locally signs the app. To choose its output directory, run `zsh desktop/package-macos.zsh OUTPUT_DIRECTORY`. Closing windows leaves the app and shortcut available. Quit unregisters the shortcut and leaves the local server running for other open clients.
 
 For isolated previews, the native app honors `PROMPT_KEEPER_PORT`, `PROMPT_KEEPER_DATA_DIR`, `--url-port`, and the optional plist keys `PromptKeeperPort` / `PromptKeeperDataDirectory`. Release bundles should omit preview-only plist keys.
+
+## Release signing
+
+For certificate-backed builds, run `python3 desktop/release.py macos` on a Mac with a Developer ID Application identity and a notarytool keychain profile. Set `PROMPT_KEEPER_DEVELOPER_ID` and `PROMPT_KEEPER_NOTARY_PROFILE` to their names. The build signs the runtime and bundle, submits for notarization, staples the ticket and checks Gatekeeper. On Windows run `python desktop/release.py windows` with SignTool on PATH and `PROMPT_KEEPER_WINDOWS_CERT_SHA1` set to the thumbprint of your code-signing certificate in the current user's certificate store. Signing failures stop packaging. The default GitHub-hosted builds have no publisher credentials configured.
 
 ## Verification
 

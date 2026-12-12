@@ -60,9 +60,11 @@
           <section id="editView" role="tabpanel" aria-labelledby="editToggleBtn" hidden>
             <div class="field"><label class="field-label" for="titleInput">Name</label><input id="titleInput" class="title-input" type="text" maxlength="180" placeholder="Give your prompt a name" /></div>
             <div class="field"><div class="writing-toolbar"><label id="contentLabel" class="field-label" for="contentInput">Prompt</label><button id="focusBtn" class="icon-btn" type="button" title="Focus editor" aria-label="Focus editor" aria-pressed="false"><i data-lucide="maximize-2"></i></button></div><textarea id="contentInput" class="prompt-textarea" aria-label="Prompt content" maxlength="200000" spellcheck="true" placeholder="Write your prompt..."></textarea><div id="promptBrief" class="prompt-brief"></div></div>
+            <div class="input-examples" id="inputSyntax">Use <code>{{topic}}</code> for a blank, <code>{{name=Sam}}</code> for a default or <code>{{tone=Warm|Direct}}</code> for a menu.</div>
             <details id="detailsPanel" class="advanced-panel" open><summary><span><i data-lucide="tags"></i>Organization &amp; notes</span><span id="detailsSummary" class="muted"></span><i data-lucide="chevron-down"></i></summary><div class="advanced-panel-body">
               <div class="field"><label class="field-label" for="collectionInput">Collection</label><input id="collectionInput" class="tag-input" list="collectionOptions" maxlength="80" placeholder="General" /><datalist id="collectionOptions"></datalist></div>
               <div class="field"><label class="field-label" for="tagInput">Tags</label><div class="tag-composer"><div id="tagEditorList" class="tag-editor-list" aria-live="polite"></div><div class="tag-entry"><input id="tagInput" class="tag-input" type="text" placeholder="Add a tag" autocomplete="off" /><button id="addTagBtn" class="icon-btn" type="button" title="Add tag" aria-label="Add tag"><i data-lucide="plus"></i></button></div></div><div id="tagSuggestions" class="tag-suggestions" aria-label="Suggested tags"></div></div>
+              <div class="launcher-preferences"><div class="field"><label class="field-label" for="shortcutInput">Shortcut</label><input id="shortcutInput" class="tag-input" type="text" autocapitalize="off" spellcheck="false" maxlength="33" placeholder="/brief"></div><label class="check-line"><input id="pinInput" type="checkbox">Pin in Quick Launcher</label></div>
               <div class="field"><label class="field-label" for="notesInput">Library notes</label><textarea id="notesInput" class="notes-input" maxlength="20000" placeholder="Context worth keeping"></textarea></div>
             </div></details>
           </section>
@@ -130,6 +132,8 @@
           <button id="vaultNew" class="btn small" type="button"><i data-lucide="plus"></i>New private prompt</button></div>
         <p id="vaultEmpty" class="muted">No private prompts yet.</p>
         <div id="vaultList" role="group" aria-labelledby="vaultListHeading"></div>
+        <label class="check-line" id="clearClipboardLabel"><input id="clearPrivateClipboard" type="checkbox">Clear private copies after 60 seconds</label>
+        <p id="clipboardHint" class="muted" hidden>Browser clearing needs clipboard access and this window in focus. Clipboard history may keep copies.</p>
         <form id="vaultEditor" method="dialog" class="vault-form" hidden>
           <label class="field"><span class="field-label">Name</span><input id="vaultTitle" required maxlength="180" autocomplete="off" spellcheck="false" /></label>
           <label class="field"><span class="field-label">Prompt</span><textarea id="vaultContent" required maxlength="200000" rows="6" autocomplete="off" spellcheck="false"></textarea></label>
@@ -156,10 +160,38 @@
   </dialog>
   <dialog id="launcherDialog" aria-labelledby="launcherHeading">
     <div class="launcher-top"><h2 id="launcherHeading">Quick launcher</h2><button id="launcherLibraryBtn" class="icon-btn" title="Open library" aria-label="Open library"><i data-lucide="panel-left"></i></button><button id="launcherCloseBtn" class="icon-btn" title="Close launcher" aria-label="Close launcher"><i data-lucide="x"></i></button></div>
-    <div id="launcherSearchView"><div class="launcher-search"><i data-lucide="search"></i><input id="launcherSearch" type="search" placeholder="Find a prompt…" aria-label="Find a prompt" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="launcherResults" autocomplete="off" /></div><p id="launcherStatus" class="launcher-status" role="status"></p><div id="launcherResults" role="listbox" aria-label="Matching prompts"></div></div>
+    <div id="launcherSearchView"><div class="launcher-search"><i data-lucide="search"></i><input id="launcherSearch" type="search" placeholder="Find a prompt or /shortcut…" aria-label="Find a prompt" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="launcherResults" autocomplete="off" /></div><p id="launcherStatus" class="launcher-status" role="status"></p><div id="launcherResults" role="listbox" aria-label="Matching prompts"></div></div>
     <section id="launcherPromptView" hidden><div class="launcher-prompt-heading"><button id="launcherBackBtn" class="icon-btn" title="Back to results" aria-label="Back to results"><i data-lucide="arrow-left"></i></button><div><h3 id="launcherPromptTitle"></h3><p id="launcherPromptCollection" class="muted"></p></div></div><div id="launcherVariables" class="variable-fields"></div><pre id="launcherPreview" class="diff-text"></pre><div class="launcher-copy-footer"><p id="launcherMissing" class="muted" role="status"></p><button id="launcherCopyBtn" class="btn primary"><i data-lucide="copy"></i><span>Copy prompt</span></button><button id="launcherInsertBtn" class="btn primary" type="button" hidden><i data-lucide="text-cursor-input"></i>Insert in chat</button></div></section>
   </dialog>
-  <dialog id="backupsDialog" aria-labelledby="backupsHeading"><div class="dialog-heading"><div><h2 id="backupsHeading">Regular prompt backups</h2><p id="backupsStatus" class="muted" role="status"></p></div><button id="backupsCloseBtn" class="icon-btn" title="Close backups" aria-label="Close backups"><i data-lucide="x"></i></button></div><div id="backupsListView"><p class="muted backup-scope">For an encrypted vault backup, open Private prompts.</p><div class="backup-toolbar"><button id="backupNowBtn" class="btn ghost small"><i data-lucide="archive"></i>Back up regular prompts</button><button id="refreshBackupsBtn" class="icon-btn" title="Refresh backups" aria-label="Refresh backups"><i data-lucide="refresh-cw"></i></button></div><div id="backupsList" class="backup-list"></div></div><section id="backupReviewView" hidden><h3 id="backupReviewTitle"></h3><p id="backupReviewSummary" class="muted"></p><div id="backupReviewPrompts" class="backup-review-prompts"></div><p id="backupRestoreSafety" class="muted">Your current library will be backed up first. Newer prompts will stay in Trash.</p><div class="dialog-footer"><button id="backupReviewBackBtn" class="btn ghost">Back</button><button id="restoreBackupBtn" class="btn primary"><i data-lucide="archive-restore"></i>Restore backup</button></div></section></dialog>
+  <dialog id="backupsDialog" aria-labelledby="backupsHeading"><div class="dialog-heading"><div><h2 id="backupsHeading">Regular prompt backups</h2><p id="backupsStatus" class="muted" role="status"></p></div><button id="backupsCloseBtn" class="icon-btn" title="Close backups" aria-label="Close backups"><i data-lucide="x"></i></button></div><div id="backupsListView"><p class="muted backup-scope">Local snapshots include your regular library and history. Private prompts use a separate encrypted file.</p><details id="portablePanel" class="advanced-panel">
+  <summary><span><i data-lucide="folder-lock"></i>Encrypted folder backups</span><i data-lucide="chevron-down"></i></summary>
+  <div class="advanced-panel-body">
+    <p id="portableStatus" class="muted" role="status"></p>
+    <div id="portableEnabled" hidden>
+      <p class="muted" id="portableLocation"></p>
+      <div class="shared-actions"><button type="button" class="btn small" id="portableNow">Back up now</button><button type="button" class="mini-btn" id="portableOff">Turn off</button></div>
+    </div>
+    <form class="preference-form" id="portableForm" hidden>
+      <p class="muted">Save a new encrypted copy of your regular library and history daily while the local server runs. Choose a folder on another drive or in a synced folder.</p>
+      <label class="field"><span class="field-label">Backup folder</span><input id="backupFolder" placeholder="Full folder path" required autocomplete="off"></label>
+      <button type="button" id="chooseFolder" class="btn small" hidden>Choose folder…</button>
+      <label class="check-line"><input id="includePrivate" type="checkbox">Also save a separate encrypted vault file</label>
+      <p class="muted">Keep your backup password safe. You’ll need it to restore the library. Private files use the vault’s original password or PIN.</p>
+      <label class="field"><span class="field-label">Backup password</span><input type="password" id="backupPassword" required maxlength="512" autocomplete="new-password"></label>
+      <label class="field"><span class="field-label">Confirm backup password</span><input type="password" id="backupConfirm" required maxlength="512" autocomplete="new-password"></label>
+      <label class="check-line"><input type="checkbox" id="showBackupPassword">Show passwords</label>
+      <button type="submit" class="btn primary small">Enable daily backups</button>
+    </form>
+    <details id="portableRestore"><summary>Open an encrypted backup</summary>
+      <form class="preference-form" id="portableReview">
+        <label class="field"><span class="field-label">Library file (.pkbackup)</span><input id="portableFile" type="file" accept=".pkbackup" required></label>
+        <label class="field"><span class="field-label">Original backup password</span><input type="password" id="portableSecret" required maxlength="512" autocomplete="off"></label>
+        <p class="muted">Review creates a local backup. Your current library stays intact until you confirm a restore.</p>
+        <button type="submit" class="btn small">Review encrypted backup</button>
+      </form>
+    </details>
+  </div>
+</details><div class="backup-toolbar"><button id="backupNowBtn" class="btn ghost small"><i data-lucide="archive"></i>Back up regular prompts</button><button id="refreshBackupsBtn" class="icon-btn" title="Refresh backups" aria-label="Refresh backups"><i data-lucide="refresh-cw"></i></button></div><div id="backupsList" class="backup-list"></div></div><section id="backupReviewView" hidden><h3 id="backupReviewTitle"></h3><p id="backupReviewSummary" class="muted"></p><div id="backupReviewPrompts" class="backup-review-prompts"></div><p id="backupRestoreSafety" class="muted">Your current library will be backed up first. Newer prompts will stay in Trash.</p><div class="dialog-footer"><button id="backupReviewBackBtn" class="btn ghost">Back</button><button id="restoreBackupBtn" class="btn primary"><i data-lucide="archive-restore"></i>Restore backup</button></div></section></dialog>
   <dialog id="chatDialog" aria-labelledby="chatHeading">
     <div class="dialog-heading"><h2 id="chatHeading">Use in chat</h2><button id="chatClose" class="icon-btn" type="button" aria-label="Close chat setup"><i data-lucide="x"></i></button></div>
     <section class="chat-option"><h3>Browser chats</h3>
@@ -172,12 +204,12 @@
         <p>For the in-chat picker, download and extract the extension ZIP. In Chrome or Edge, open Manage extensions, enable Developer mode, and choose <strong>Load unpacked</strong>. Select the extracted folder.</p>
         <div class="vault-actions"><a class="btn small" href="https://github.com/Mreiffy/Prompt-Keeper/releases/latest/download/Prompt-Keeper-Browser-Extension.zip" target="_blank" rel="noreferrer">Download extension ZIP</a><button id="showExtension" class="btn small" type="button" hidden>Open bundled folder</button></div>
       </details>
-      <p>With the extension installed, click its toolbar icon or press <kbd id="chatShortcut">Alt+Shift+P</kbd>. <span id="chatTryPrompt"></span> Choose <strong>Insert in chat</strong>.</p></section>
+      <p>With the extension installed, click its toolbar icon or press <kbd id="chatShortcut">Alt+Shift+P</kbd>. <span id="chatTryPrompt"></span> Choose <strong>Insert in chat</strong>.</p><p>To save text from a webpage, select it, right-click and choose <strong>Save to Prompt Keeper</strong>.</p></section>
     <section class="chat-option"><h3>Connect an agent</h3><p>Add Prompt Keeper to your agent’s MCP settings, then ask it to find a regular prompt by name.</p>
-      <button id="copyMcpConfig" type="button" class="btn small">Copy MCP config</button>
+      <div class="shared-actions"><button id="copyMcpConfig" type="button" class="btn small">Copy MCP config</button><button id="chatAgents" class="mini-btn" type="button">Agent access</button></div>
       <p id="connectStatus" role="status"></p></section>
   </dialog>
-  <dialog id="captureDialog" aria-labelledby="captureHeading"><form id="captureForm"><div class="dialog-heading"><h2 id="captureHeading">New prompt</h2><button id="captureCancelBtn" class="icon-btn" type="button" title="Close" aria-label="Close"><i data-lucide="x"></i></button></div><div class="field"><label class="field-label" for="captureType">Save as</label><select id="captureType" class="settings-select"><option value="prompt">Prompt</option><option value="command">Terminal command</option></select></div><div class="field"><label class="field-label" for="captureTitle">Name</label><input id="captureTitle" required maxlength="180" placeholder="e.g. Research a company" /></div><div class="field"><label id="captureLabel" class="field-label" for="captureContent">Prompt</label><textarea id="captureContent" required maxlength="200000" rows="8" placeholder="Write or paste a prompt. Use {{topic}} for a fillable input."></textarea></div><div class="dialog-footer"><button class="btn primary" type="submit"><i data-lucide="plus"></i><span id="captureSave">Create prompt</span></button></div></form></dialog>
+  <dialog id="captureDialog" aria-labelledby="captureHeading"><form id="captureForm"><div class="dialog-heading"><h2 id="captureHeading">New prompt</h2><button id="captureCancelBtn" class="icon-btn" type="button" title="Close" aria-label="Close"><i data-lucide="x"></i></button></div><div class="field"><label class="field-label" for="captureType">Save as</label><select id="captureType" class="settings-select"><option value="prompt">Prompt</option><option value="command">Terminal command</option></select></div><div class="field"><label class="field-label" for="captureTitle">Name</label><input id="captureTitle" required maxlength="180" placeholder="e.g. Research a company" /></div><div class="field"><label id="captureLabel" class="field-label" for="captureContent">Prompt</label><textarea id="captureContent" required maxlength="200000" rows="8" placeholder="Write or paste a prompt. Use {{topic}} for a fillable input."></textarea></div><div id="similarNotice" class="inline-notice" hidden><span role="status" id="similarText"></span><button class="mini-btn" type="button" id="openSimilar">Open existing</button></div><div class="dialog-footer"><button class="btn primary" type="submit"><i data-lucide="plus"></i><span id="captureSave">Create prompt</span></button></div></form></dialog>
   <dialog id="reviewDialog" aria-labelledby="reviewHeading"><div class="dialog-heading"><div><h2 id="reviewHeading">Review refinement</h2><p class="muted">Local template suggestions. Your original is kept in history.</p></div><button id="reviewCancelBtn" class="icon-btn" title="Close preview" aria-label="Close preview"><i data-lucide="x"></i></button></div><pre id="reviewPreview" class="review-preview"></pre><div class="dialog-footer"><button id="reviewApplyBtn" class="btn primary"><i data-lucide="check"></i>Apply changes</button></div></dialog>
   <dialog id="compareDialog" aria-labelledby="compareHeading" aria-describedby="compareSafety">
     <div class="dialog-heading"><div><h2 id="compareHeading">Compare revision</h2><p id="comparePromptName" class="muted"></p></div><button id="compareCloseBtn" class="icon-btn" type="button" title="Close comparison" aria-label="Close comparison"><i data-lucide="x"></i></button></div>
@@ -197,6 +229,24 @@
       <p id="localAccessStatus" role="status"></p><div class="dialog-footer"><button class="btn primary" type="submit">Connect browser</button></div>
     </form>
   </dialog>
+  <dialog id="agentDialog" aria-labelledby="agentHeading">
+    <form id="agentForm" class="preference-form">
+      <div class="dialog-heading"><h2 id="agentHeading">Agent access</h2><button class="icon-btn" id="agentClose" type="button" aria-label="Close agent settings"><i data-lucide="x"></i></button></div>
+      <label class="field"><span class="field-label">What can MCP agents read?</span>
+        <select id="agentMode" class="settings-select">
+          <option value="off">Off</option>
+          <option value="regular">All regular prompts, including new ones</option>
+          <option value="selected">Only items I select</option>
+        </select>
+      </label>
+      <p class="muted">Commands require explicit selection. Private prompts, notes, history and Trash stay out of MCP. Changes apply to future requests from all connected agents.</p>
+      <div id="agentSelection" hidden>
+        <input type="search" id="agentFilter" placeholder="Find prompts and commands" aria-label="Filter agent selections">
+        <div id="agentItems" role="group" aria-label="Allowed items"></div>
+      </div>
+      <div class="dialog-footer"><span id="agentStatus" role="status" class="muted"></span><button class="btn primary" id="agentSave" type="submit">Save access</button></div>
+    </form>
+  </dialog>
   <dialog id="settingsDialog" aria-labelledby="settingsHeading"><div class="dialog-heading"><h2 id="settingsHeading">Workspace settings</h2><button id="settingsCloseBtn" class="icon-btn" title="Close settings" aria-label="Close settings"><i data-lucide="x"></i></button></div><div class="settings-section">
     <div class="settings-row">
       <label class="field-label" for="appearanceMode">Appearance</label>
@@ -207,10 +257,12 @@
       </select>
     </div>
     <div class="settings-row"><div><h3>Storage</h3><p>Private, on this device</p></div><span class="status-badge"><span class="storage-dot"></span>Local</span></div><div class="settings-row"><div><h3>Regular prompt backups</h3><p id="settingsLibraryCount"></p></div><div class="inline-actions"><button id="openBackupsBtn" class="btn ghost small"><i data-lucide="history"></i>Backups</button><button id="importBtn" class="btn ghost small"><i data-lucide="upload"></i>Import</button><button id="exportBtn" class="btn ghost small"><i data-lucide="download"></i>Export</button></div></div><input id="importFile" type="file" accept="application/json,.json" hidden /><div class="settings-row"><div><h3>Chat integrations</h3><p>Use regular prompts in browser chats and agents.</p></div><button id="chatSettings" class="btn small" type="button">Set up chat</button></div>
+    <div class="settings-row"><div><h3>Agent access</h3><p id="agentSummary">Choose which prompts MCP agents can read.</p></div><button id="manageAgents" class="btn small" type="button">Manage access</button></div>
     <div class="settings-row"><div><h3>Browser access</h3><p>Connect a browser or chat extension on this computer.</p></div><div class="shared-actions"><button id="browserCodeBtn" type="button" class="btn small">Get code</button><button id="forgetBrowsersBtn" type="button" class="btn ghost small">Forget browsers</button></div></div>
     <div id="browserCodePanel" hidden><label class="field-label" for="issuedBrowserCode">One-time browser code · expires in five minutes</label><input id="issuedBrowserCode" readonly autocomplete="off" spellcheck="false"></div>
     <div class="settings-row"><div><h3>Local tools</h3><p id="settingsTools"></p></div><i data-lucide="terminal"></i></div>
     <div class="settings-row"><div><h3>About Prompt Keeper</h3><p id="installedVersion">Version unavailable</p></div><button id="checkUpdate" class="btn small" type="button">Check for updates</button></div>
+    <label class="check-line"><input type="checkbox" id="autoUpdate">Check GitHub daily for updates</label>
     <div class="release-result" hidden><span id="updateStatus" role="status"></span> <a href="https://github.com/Mreiffy/Prompt-Keeper/releases/latest" target="_blank" rel="noreferrer">View release</a></div>
     <button id="quitDesktop" class="mini-btn" type="button" hidden>Quit Prompt Keeper</button>
   </div></dialog>

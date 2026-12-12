@@ -166,7 +166,7 @@ async function api(request, db) {
   if (d.action === "home") {
     const [banks, friends, incoming, outgoing] = await db.batch([
       q(
-        "SELECT b.id,b.name,b.owner,b.paused,(SELECT count(*) FROM members x WHERE x.bank=b.id) people FROM banks b JOIN members m ON m.bank=b.id WHERE m.user_id=? ORDER BY b.name COLLATE NOCASE",
+        "SELECT b.id,b.name,b.owner,b.paused,m.role,(SELECT count(*) FROM members x WHERE x.bank=b.id) people FROM banks b JOIN members m ON m.bank=b.id WHERE m.user_id=? ORDER BY b.name COLLATE NOCASE",
         u
       ),
       q(
@@ -176,12 +176,12 @@ async function api(request, db) {
         u
       ),
       q(
-        "SELECT i.id,b.name bank,p.name sender FROM invites i JOIN profiles p ON p.id=i.issuer JOIN banks b ON b.id=i.bank WHERE i.target=? AND i.expires>? ORDER BY i.expires DESC",
+        "SELECT i.id,i.role,b.name bank,p.name sender FROM invites i JOIN profiles p ON p.id=i.issuer JOIN banks b ON b.id=i.bank WHERE i.target=? AND i.expires>? ORDER BY i.expires DESC",
         u,
         now
       ),
       q(
-        "SELECT i.id,i.bank,i.target recipientId,p.name recipient FROM invites i LEFT JOIN profiles p ON p.id=i.target WHERE i.issuer=? AND i.expires>? ORDER BY i.expires DESC",
+        "SELECT i.id,i.role,i.bank,i.target recipientId,p.name recipient FROM invites i LEFT JOIN profiles p ON p.id=i.target WHERE i.issuer=? AND i.expires>? ORDER BY i.expires DESC",
         u,
         now
       )
@@ -205,7 +205,7 @@ async function api(request, db) {
         u,
         u
       ),
-      q("INSERT OR IGNORE INTO members SELECT id,owner FROM banks WHERE id=? AND owner=?", bank, u)
+      q("INSERT OR IGNORE INTO members(bank,user_id) SELECT id,owner FROM banks WHERE id=? AND owner=?", bank, u)
     ]);
     if (
       !results[0].meta.changes &&
@@ -221,7 +221,7 @@ async function api(request, db) {
     const args = [now, u, await digest(code), d.invite || "", u];
     const result = await db.batch([
       q("INSERT OR IGNORE INTO friends SELECT min(issuer,?),max(issuer,?)" + clause, u, u, ...args),
-      q("INSERT OR IGNORE INTO members SELECT bank,?" + clause + " AND bank IS NOT NULL", u, ...args),
+      q("INSERT OR IGNORE INTO members(bank,user_id,role) SELECT bank,?,role" + clause + " AND bank IS NOT NULL", u, ...args),
       q("DELETE" + clause + " RETURNING bank", ...args)
     ]);
     if (!result[2].results.length)
@@ -243,13 +243,17 @@ async function api(request, db) {
   let bank;
   if (d.bank) {
     bank = await q(
-      "SELECT b.id,b.name,b.owner,b.paused FROM banks b JOIN members m ON m.bank=b.id WHERE b.id=? AND m.user_id=?",
+      "SELECT b.id,b.name,b.owner,b.paused,m.role FROM banks b JOIN members m ON m.bank=b.id WHERE b.id=? AND m.user_id=?",
       id(d.bank),
       u
     ).first();
     if (!bank) throw new Problem(404, "You no longer have access to this bank.");
     if (bank.paused && bank.owner !== u && d.action !== "leave")
       throw new Problem(423, "The owner paused sharing for this bank.");
+  }
+  if (d.action === "invite" || d.action === "setRole") {
+    if (d.role !== "editor" && d.role !== "viewer" && !(d.action === "invite" && d.role === undefined))
+      throw new Problem(422, "Choose Editor or Viewer.");
   }
   if (d.action === "invite") {
     if (bank && bank.owner !== u) throw new Problem(403, "Only the bank owner can invite people.");
@@ -268,13 +272,14 @@ async function api(request, db) {
     const result = await db.batch([
       q("DELETE FROM invites WHERE issuer=? AND expires<=?", u, now),
       q(
-        "INSERT INTO invites(id,secret,issuer,target,bank,expires) SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM invites WHERE issuer=?)<100 AND (? IS NULL OR EXISTS (SELECT 1 FROM banks WHERE id=? AND owner=? AND paused=0)) AND (? IS NULL OR EXISTS (SELECT 1 FROM friends WHERE a=min(?,?) AND b=max(?,?))) ON CONFLICT DO NOTHING",
+        "INSERT INTO invites(id,secret,issuer,target,bank,expires,role) SELECT ?,?,?,?,?,?,? WHERE (SELECT count(*) FROM invites WHERE issuer=?)<100 AND (? IS NULL OR EXISTS (SELECT 1 FROM banks WHERE id=? AND owner=? AND paused=0)) AND (? IS NULL OR EXISTS (SELECT 1 FROM friends WHERE a=min(?,?) AND b=max(?,?))) ON CONFLICT DO NOTHING",
         crypto.randomUUID(),
         code ? await digest(code) : null,
         u,
         d.person || null,
         bank?.id || null,
         now + 7 * DAY,
+        d.role ?? "editor",
         u,
         bank?.id || null,
         bank?.id || null, u,
@@ -286,12 +291,15 @@ async function api(request, db) {
     return { code };
   }
   if (!bank) throw new Problem(422, "Choose a shared bank.");
-  const isMember =
-    "EXISTS (SELECT 1 FROM members access JOIN banks b ON b.id=access.bank WHERE access.bank=? AND access.user_id=? AND (b.paused=0 OR b.owner=access.user_id))";
+  const access = "EXISTS (SELECT 1 FROM members access JOIN banks b ON b.id=access.bank WHERE access.bank=? AND access.user_id=? AND (b.paused=0 OR b.owner=access.user_id)";
+  const isMember = access + ")";
+  const canEdit = access + " AND (access.role='editor' OR b.owner=access.user_id))";
+  if (bank.role === "viewer" && bank.owner !== u && ["savePrompt", "removePrompt"].includes(d.action))
+    throw new Problem(403, "You have view-only access. Save a personal copy to make changes.");
   if (d.action === "bank") {
     const [members, prompts] = await db.batch([
       q(
-        "SELECT p.id,p.name FROM members m JOIN profiles p ON p.id=m.user_id WHERE m.bank=? AND " +
+        "SELECT p.id,p.name,m.role FROM members m JOIN profiles p ON p.id=m.user_id WHERE m.bank=? AND " +
           isMember +
           " ORDER BY p.name COLLATE NOCASE",
         bank.id,
@@ -318,7 +326,7 @@ async function api(request, db) {
       u
     ).first();
     if (!item) throw new Problem(404, "This shared prompt is no longer available.");
-    return item;
+    return { ...item, role: bank.role };
   }
   if (d.action === "savePrompt") {
     const pid = id(d.id),
@@ -329,7 +337,7 @@ async function api(request, db) {
     if (d.revision === 0) {
       result = await q(
         "INSERT INTO prompts(id,bank,title,content,kind,edited_by,updated) SELECT ?,?,?,?,?,?,? WHERE " +
-          isMember +
+          canEdit +
           " AND (SELECT count(*) FROM prompts WHERE bank=?)<500 ON CONFLICT DO NOTHING",
         pid,
         bank.id,
@@ -347,7 +355,7 @@ async function api(request, db) {
         throw new Problem(422, "Refresh this prompt before editing.");
       result = await q(
         "UPDATE prompts SET title=?,content=?,kind=?,revision=revision+1,edited_by=?,updated=? WHERE id=? AND bank=? AND revision=? AND " +
-          isMember,
+          canEdit,
         title,
         content,
         kind,
@@ -387,7 +395,7 @@ async function api(request, db) {
   }
   if (d.action === "removePrompt") {
     const result = await q(
-      "DELETE FROM prompts WHERE id=? AND bank=? AND revision=? AND " + isMember,
+      "DELETE FROM prompts WHERE id=? AND bank=? AND revision=? AND " + canEdit,
       id(d.id),
       bank.id,
       d.revision,
@@ -402,6 +410,16 @@ async function api(request, db) {
     return {};
   }
   if (bank.owner !== u) throw new Problem(403, "Only the bank owner can do that.");
+  if (d.action === "setRole") {
+    const person = required(d.person, 64, "member");
+    if (person === u) throw new Problem(422, "The owner must keep full access.");
+    const result = await q(
+      "UPDATE members SET role=? WHERE bank=? AND user_id=? AND EXISTS (SELECT 1 FROM banks WHERE id=? AND owner=?)",
+      d.role, bank.id, person, bank.id, u
+    ).run();
+    if (!result.meta.changes) throw new Problem(404, "This person no longer belongs to the bank.");
+    return {};
+  }
   if (d.action === "setPaused" && typeof d.paused === "boolean") {
     const changes = [q("UPDATE banks SET paused=? WHERE id=? AND owner=?", Number(d.paused), bank.id, u)];
     if (d.paused) changes.push(q("DELETE FROM invites WHERE bank=? AND EXISTS (SELECT 1 FROM banks WHERE id=? AND owner=?)", bank.id, bank.id, u));
@@ -427,7 +445,7 @@ export default {
       const path = new URL(request.url).pathname;
       const enabled = env.SHARING_ENABLED === "1";
       if (path === "/health" && request.method === "GET")
-        return json({ service: "prompt-keeper-banks", version: 1, release: "1.5.1", enabled });
+        return json({ service: "prompt-keeper-banks", version: 1, release: "1.6.0", enabled });
       if (path === "/v1/device/revoke") {
         if (request.method !== "POST") throw new Problem(405, "Use the Prompt Keeper app.");
         // This digest can only delete its own device. Bank access requires the original random bearer.

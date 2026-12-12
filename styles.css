@@ -608,3 +608,28 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 #localAccessForm input, #browserCodePanel input { width: 100%; margin-top: .4rem; }
 #localAccessStatus { color: var(--warning); }
 #browserCodePanel { padding-block: .6rem; }
+
+/* Secondary settings stay behind their own disclosure or dialog. */
+.preference-form { display: grid; min-width: 0; gap: 14px; }
+.preference-form .dialog-heading, .preference-form .dialog-footer { margin: 0; }
+.preference-form .settings-select { width: 100%; }
+.preference-form .dialog-footer { align-items: center; justify-content: space-between; }
+.check-line { display: flex; align-items: center; gap: 9px; font-size: 13px; line-height: 1.5; cursor: pointer; overflow-wrap: anywhere; }
+.check-line input[type=checkbox] { width: 16px; height: 16px; min-height: 0; padding: 0; flex: none; margin: 0; accent-color: var(--blue); }
+#agentItems { margin-top: 10px; max-height: min(32dvh, 300px); overflow: auto; overscroll-behavior: contain; }
+#agentItems label { padding: 8px 4px; }
+#agentItems label + label { border-top: 1px solid var(--line); }
+#agentItems label:hover { background: var(--hover); }
+#settingsBtn.update-ready { position: relative; }
+#settingsBtn.update-ready::after { content: ""; position: absolute; width: 7px; height: 7px; border-radius: 50%; background: var(--blue); top: 2px; right: 2px; }
+#vaultWorkspace > .check-line, #portablePanel { margin: 12px 0; }
+#portablePanel p, #similarText { overflow-wrap: anywhere; }
+#portablePanel .shared-actions, #portableReview { margin-top: 10px; }
+#portableRestore summary { font-size: 13px; color: var(--blue); cursor: pointer; }
+.launcher-preferences { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 24px; }
+.launcher-preferences .field { flex: 1 1 155px; min-width: 0; }
+.input-examples { font-size: 12px; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
+.input-examples code { color: var(--secondary); }
+.variable-field select, .var-field select { min-height: 37px; border-radius: var(--radius); border: 1px solid var(--control-border); padding: 8px 10px; font-size: 13px; background: var(--surface); color: var(--ink); }
+.inline-notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: var(--blue-soft); border-radius: var(--radius); font-size: 13px; }
+.inline-notice button { flex-shrink: 0; }

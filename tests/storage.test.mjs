@@ -227,3 +227,40 @@ test("a partial write past the library limit rolls back the entire batch", async
   assert.equal(storage.revision(), full.revision);
   assert.deepEqual(storage.read(["0", "extra"]).store.prompts, [prompts[0]]);
 });
+
+test("encrypted folder backups are opt-in, portable across computers and reviewed before restoring", async t => {
+  const first = await serverTest(t), second = await serverTest(t);
+  const post = async (server, data) => request(server, "/api/portable", {
+    method: "POST", headers: mutationHeaders(await server.state()), body: JSON.stringify(data)
+  });
+  const password = "test backup phrase";
+  assert.equal((await request(first, "/api/portable")).body.enabled, false);
+  const state = await first.state();
+  const updated = { ...state.store.prompts[1], title: "Keep me encrypted", pinned: true, shortcut: "/keep" };
+  await request(first, "/api/state", { method:"PUT", headers:mutationHeaders(state), body:JSON.stringify({changes:[updated]}) });
+  const run = await post(first, { action:"enable", folder:first.directory, password });
+  assert.equal(run.response.status, 200);
+  assert.equal(run.body.enabled, true);
+  assert.ok(!JSON.stringify(run.body).includes(password));
+  assert.ok(!(await readFile(path.join(first.data, "backup-destination.json"),"utf8")).includes(password));
+  const filename = (await readdir(first.directory)).find(f => f.endsWith(".pkbackup"));
+  const text = await readFile(path.join(first.directory, filename), "utf8");
+  assert.ok(!text.includes(updated.title));
+  const archive = JSON.parse(text), original = await second.state();
+  assert.equal((await post(second, { action:"review", archive, password:"mistake" })).response.status, 422);
+  const result = await post(second, { action:"review", archive, password });
+  assert.equal(result.response.status, 200);
+  assert.equal((await second.state()).revision, original.revision);
+  const review = await request(second, "/api/backups/" + result.body.backup.id);
+  assert.equal(review.body.prompts[1].status, "change");
+  const restored = await request(second, "/api/backups/" + result.body.backup.id + "/restore", {
+    method:"POST", headers:mutationHeaders(original), body:"{}"
+  });
+  assert.equal(restored.response.status, 200);
+  assert.equal(restored.body.store.prompts[1].shortcut, "/keep");
+  assert.equal(restored.body.store.prompts[1].pinned, true);
+  assert.equal((await post(first, {action:"now"})).response.status, 200);
+  assert.equal((await readdir(first.directory)).filter(f => f.endsWith(".pkbackup")).length, 2);
+  assert.equal((await post(first,{action:"disable"})).body.enabled, false);
+  assert.equal((await post(first,{action:"now"})).response.status, 422);
+});
