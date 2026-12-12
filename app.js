@@ -1,5 +1,6 @@
+import { setupPreferences, setupUpdates, setupPortable } from "./preferences.js";
 import { appFetch as fetch, initializeLocalAccess } from "./browser-access.js";
-import { commandCollection, extractVariables, isCommand, itemText, itemVariables } from "./template.js";
+import { commandCollection, extractVariables, isCommand, itemText, itemVariables, inputControl, inputOptions } from "./template.js";
 import { setupSharedBanks } from "./shared.js";
 import { setupVault } from "./vault.js";
 
@@ -392,7 +393,7 @@ function matchesTerms(prompt, terms, includeNotes = false) {
   let entry = searchIndex.get(prompt);
   if (!entry) {
     entry = {
-      text: [prompt.title, prompt.collection, prompt.content, ...prompt.tags].join("\n").toLowerCase(),
+      text: [prompt.title, prompt.collection, prompt.content, ...prompt.tags, prompt.shortcut].join("\n").toLowerCase(),
       notes: (prompt.notes || "").toLowerCase(),
     };
     searchIndex.set(prompt, entry);
@@ -778,7 +779,7 @@ function launcherMatches() {
   const query = $("#launcherSearch").value.trim().toLowerCase();
   const terms = query.split(/\s+/).filter(Boolean);
   return sortedPrompts(state.prompts.filter(prompt => !prompt.deletedAt && matchesTerms(prompt, terms)))
-    .map((prompt, index) => ({ prompt, score: query && prompt.title.toLowerCase().startsWith(query) ? 2 : query && prompt.title.toLowerCase().includes(query) ? 1 : 0, index }))
+    .map((prompt, index) => ({ prompt, score: query && prompt.shortcut === query ? 4 : query && prompt.title.toLowerCase().startsWith(query) ? 3 : query && prompt.title.toLowerCase().includes(query) ? 2 : prompt.pinned ? 1 : 0, index }))
     .sort((a, b) => b.score - a.score || a.index - b.index).slice(0, 30).map(item => item.prompt);
 }
 
@@ -786,7 +787,7 @@ function renderLauncherResults() {
   const matches = launcherMatches();
   state.launcherIndex = Math.max(0, Math.min(state.launcherIndex, matches.length - 1));
   $("#launcherStatus").textContent = matches.length ? `${matches.length} prompt${matches.length === 1 ? "" : "s"}${matches.length === 30 ? " shown" : ""}` : "No matching prompts";
-  $("#launcherResults").innerHTML = matches.map((prompt, index) => `<div id="launcher-result-${index}" role="option" aria-selected="${index === state.launcherIndex}" data-launcher-id="${escapeHtml(prompt.id)}"><span class="launcher-result-icon">${icon(prompt.favorite ? "star" : "file-text")}</span><div><strong>${escapeHtml(prompt.title)}</strong><p>${escapeHtml(prompt.collection)}${prompt.tags.length ? ` · ${escapeHtml(prompt.tags.join(", "))}` : ""}</p></div>${icon("chevron-right")}</div>`).join("");
+  $("#launcherResults").innerHTML = matches.map((prompt, index) => `<div id="launcher-result-${index}" role="option" aria-selected="${index === state.launcherIndex}" data-launcher-id="${escapeHtml(prompt.id)}"><span class="launcher-result-icon">${icon(prompt.pinned ? "pin" : prompt.favorite ? "star" : "file-text")}</span><div><strong>${escapeHtml(prompt.title)}</strong><p>${prompt.shortcut ? escapeHtml(prompt.shortcut) + " · " : ""}${escapeHtml(prompt.collection)}${prompt.tags.length ? ` · ${escapeHtml(prompt.tags.join(", "))}` : ""}</p></div>${icon("chevron-right")}</div>`).join("");
   $("#launcherSearch").setAttribute("aria-expanded", String(Boolean(matches.length)));
   if (matches.length) $("#launcherSearch").setAttribute("aria-activedescendant", `launcher-result-${state.launcherIndex}`);
   else $("#launcherSearch").removeAttribute("aria-activedescendant");
@@ -865,9 +866,10 @@ function selectLauncherPrompt(id) {
   state.launcherId = id; state.launcherValues = Object.create(null);
   $("#launcherSearchView").hidden = true; $("#launcherPromptView").hidden = false;
   $("#launcherPromptTitle").textContent = prompt.title; $("#launcherPromptCollection").textContent = prompt.collection;
-  $("#launcherVariables").innerHTML = itemVariables(prompt).map(key => `<label class="variable-field"><span>${escapeHtml(key.replaceAll("_", " ").replace(/^./, letter => letter.toUpperCase()))}</span><input data-launcher-var="${escapeHtml(key)}" autocomplete="off" /></label>`).join("");
+  const options = inputOptions(prompt);
+  $("#launcherVariables").innerHTML = itemVariables(prompt).map(key => `<label class="variable-field"><span>${escapeHtml(key.replaceAll("_", " ").replace(/^./, letter => letter.toUpperCase()))}</span>${inputControl(`data-launcher-var="${escapeHtml(key)}"`, key, state.launcherValues, options, escapeHtml)}</label>`).join("");
   updateLauncherPreview();
-  ($("#launcherVariables input") || (!$("#launcherInsertBtn").hidden ? $("#launcherInsertBtn") : $("#launcherCopyBtn"))).focus();
+  ($("#launcherVariables [data-launcher-var]") || (!$("#launcherInsertBtn").hidden ? $("#launcherInsertBtn") : $("#launcherCopyBtn"))).focus();
 }
 
 async function insertLauncherPrompt() {
@@ -1052,6 +1054,7 @@ async function saveStore() {
       localStorage.removeItem(DRAFT_KEY);
       if (!state.recoveryDraft) els.recoveryBanner.hidden = true;
       setSaveState("All changes saved");
+      if (closeAfterCapture) document.dispatchEvent(new Event("promptKeeperCaptureClose"));
     } else {
       persistDraft();
     }
@@ -1366,7 +1369,7 @@ function renderSuggestionList() {
 }
 
 function renderVariables(prompt) {
-  const names = itemVariables(prompt);
+  const names = itemVariables(prompt), options = inputOptions(prompt);
   els.variableSection.hidden = !names.length;
   for (const key of Object.keys(state.variables)) {
     if (!names.includes(key)) delete state.variables[key];
@@ -1379,7 +1382,7 @@ function renderVariables(prompt) {
         (name) => `
           <div class="var-field">
             <label for="var-${escapeHtml(name)}">${escapeHtml(name.replaceAll("_", " "))}</label>
-            <input id="var-${escapeHtml(name)}" data-var="${escapeHtml(name)}" type="text" value="${escapeHtml(state.variables[name] || "")}" />
+            ${inputControl(`id="var-${escapeHtml(name)}" data-var="${escapeHtml(name)}"`, name, state.variables, options, escapeHtml)}
           </div>
         `,
       )
@@ -1549,6 +1552,9 @@ function renderDetail() {
     tab.tabIndex = active ? 0 : -1;
     tab.classList.toggle("active", active);
   }
+  $("#shortcutInput").value = prompt.shortcut || "";
+  $("#pinInput").checked = Boolean(prompt.pinned);
+  $("#inputSyntax").hidden = command;
   els.titleInput.value = prompt.title;
   els.collectionInput.value = cleanCollection(prompt.collection);
   if (document.activeElement !== els.tagInput) els.tagInput.value = "";
@@ -1610,10 +1616,71 @@ function configureCapture() {
   els.captureContent.classList.toggle("terminal-text", command);
 }
 $("#captureType").addEventListener("change", configureCapture);
+const captured = new URLSearchParams(location.search).has("capture");
+let closeAfterCapture = false, openingSimilar = false;
+function reviewSelection() {
+  document.addEventListener("promptKeeperCapture", event => {
+    const text = event.detail;
+    if (!text) {
+      showToast(text === "" ? "Select up to 200,000 characters." : "Selection expired. Select the text again.");
+      return;
+    }
+    $("#captureType").value = "prompt";
+    els.captureContent.value = text;
+    els.captureTitle.value = text.trim().split(/\r?\n/, 1)[0].slice(0, 68).trim();
+    createPrompt();
+    els.captureTitle.select();
+  }, { once: true });
+  document.dispatchEvent(new Event("promptKeeperRequestCapture"));
+}
+
+function similarPrompt() {
+  const command = $("#captureType").value === "command";
+  const normalize = s => command ? s.trim() : s.toLowerCase().trim().replace(/\s+/gu, " ");
+  const text = normalize(els.captureContent.value);
+  if (!text) return;
+  const words = s => new Set(s.match(/[\p{L}\p{N}_]+/gu));
+  const terms = !command && text.length <= 12000 ? words(text) : null;
+  let match;
+  for (const p of state.prompts) {
+    if (p.deletedAt || isCommand(p) !== command) continue;
+    const existing = normalize(p.content);
+    if (existing === text) return { p, exact: true };
+    if (!terms || terms.size < 8 || existing.length > 12000 || Math.abs(existing.length - text.length) > text.length * .25) continue;
+    const tokens = words(existing);
+    let common = 0;
+    for (const word of terms) if (tokens.has(word)) common++;
+    const score = 2 * common / (terms.size + tokens.size);
+    if (score >= .88 && score > (match?.score || 0)) match = { p, score };
+  }
+  return match;
+}
+function showSimilar() {
+  const match = similarPrompt();
+  $("#similarNotice").hidden = !match;
+  if (match) {
+    $("#similarText").textContent = (match.exact ? "Already saved as “" : "Similar to “") + match.p.title + "”";
+    $("#openSimilar").dataset.id = match.p.id;
+    $("#captureSave").textContent = "Save another copy";
+  } else configureCapture();
+}
+let similarityTimer;
+els.captureContent.addEventListener("input", () => {
+  $("#similarNotice").hidden = true;
+  clearTimeout(similarityTimer);
+  similarityTimer = setTimeout(showSimilar, 180);
+});
+$("#captureType").addEventListener("change", showSimilar);
+$("#openSimilar").addEventListener("click", () => {
+  openingSimilar = true;
+  els.captureDialog.close();
+  openLibraryItem($("#openSimilar").dataset.id);
+});
 function createPrompt() {
   if (!state.loaded) return;
   if (!els.captureTitle.value && !els.captureContent.value) $("#captureType").value = state.view === "commands" && state.mode === "library" ? "command" : "prompt";
   configureCapture();
+  showSimilar();
   els.captureDialog.showModal();
   els.captureTitle.focus();
 }
@@ -1623,7 +1690,9 @@ function capturePrompt(event) {
   const command = $("#captureType").value === "command";
   const content = command ? els.captureContent.value : els.captureContent.value.trim();
   if (!title || !content.trim()) { showToast(command ? "Add a name and command first." : "Add a title and prompt first."); return; }
+  if ($("#similarNotice").hidden && similarPrompt()) { showSimilar(); return; }
   els.captureDialog.close();
+  closeAfterCapture = captured;
   els.captureForm.reset();
   addLibraryItem(title, content, command);
 }
@@ -1641,7 +1710,7 @@ function addLibraryItem(title, content, command) {
   resetFilters({ view: command ? "commands" : "all" });
   scheduleSave();
   showMobileDetail();
-  (els.variableFields.querySelector("input") || els.copyPromptBtn).focus();
+  (els.variableFields.querySelector("[data-var]") || els.copyPromptBtn).focus();
   showToast(command ? "Command saved" : "Prompt created");
 }
 
@@ -1705,6 +1774,7 @@ function duplicatePrompt() {
   const copy = {
     ...prompt,
     id: uid(),
+    shortcut: "", pinned: false,
     title: `${prompt.title.slice(0, 175)} copy`,
     createdAt: now,
     updatedAt: now,
@@ -1763,7 +1833,7 @@ function fallbackCopyText(text) {
   if (!copied) throw new Error("Copy failed");
 }
 
-async function copyText(text, label) {
+async function copyText(text, label, clearPrivate = false) {
   try {
     if (window.webkit?.messageHandlers?.promptKeeper) {
       await new Promise((resolve, reject) => {
@@ -1775,7 +1845,7 @@ async function copyText(text, label) {
           event.detail.ok ? resolve() : reject(new Error("Clipboard unavailable"));
         }
         window.addEventListener("promptKeeperCopy", acknowledge);
-        nativeMessage({ type: "copy", text, requestId });
+        nativeMessage({ type: "copy", text, requestId, clearPrivate });
       });
     } else {
       try {
@@ -1809,7 +1879,7 @@ async function copyPromptById(id) {
   render();
   showMobileDetail();
   els.useView.scrollIntoView({ behavior: "smooth", block: "start" });
-  if (itemVariables(prompt).length) els.variableFields.querySelector("input")?.focus();
+  if (itemVariables(prompt).length) els.variableFields.querySelector("[data-var]")?.focus();
   else if (prompt.content.trim() && await copyText(prompt.content, isCommand(prompt) ? "Command" : "Prompt")) markPromptUsed(id);
 }
 
@@ -1880,6 +1950,8 @@ async function importStore(file) {
     ...(prompt.kind === "command" ? {kind: "command"} : {}),
     notes: cleanString(prompt.notes).slice(0, 20000),
     favorite: Boolean(prompt.favorite),
+    pinned: Boolean(prompt.pinned),
+    shortcut: typeof prompt.shortcut === "string" && /^\/[a-z0-9_-]{1,32}$/.test(prompt.shortcut) ? prompt.shortcut : "",
     createdAt: prompt.createdAt || nowIso(),
     updatedAt: cleanString(prompt.updatedAt, nowIso()),
     lastUsedAt: prompt.lastUsedAt || "",
@@ -1888,10 +1960,13 @@ async function importStore(file) {
   }));
   const importKey = p => JSON.stringify([p.title, p.content, Boolean(p.deletedAt), isCommand(p)]);
   const seen = new Set(state.prompts.map(importKey));
+  const shortcuts = new Set(state.prompts.map(p => p.shortcut).filter(Boolean));
   const additions = imported.filter((p) => {
     const key = importKey(p);
     if (seen.has(key)) return false;
     seen.add(key);
+    if (shortcuts.has(p.shortcut)) p.shortcut = "";
+    if (p.shortcut) shortcuts.add(p.shortcut);
     return true;
   });
   if (!additions.length) { showToast("No new prompts. Your library is already up to date."); return; }
@@ -2219,7 +2294,10 @@ $("#mobileFiltersBtn").addEventListener("click", (event) => {
 els.emptyNewBtn.addEventListener("click", createPrompt);
 els.settingsBtn.addEventListener("click", () => {
   $("#quitDesktop").hidden = !state.meta.canQuit;
-  els.settingsLibraryCount.textContent = `${state.prompts.length} regular prompts, including Trash and history. Back up the vault in Private prompts.`;
+  fetch("/api/agent-access").then(r => r.ok ? r.json() : null).then(access => {
+    if (access) $("#agentSummary").textContent = { off:"MCP is off", regular:"All regular prompts", selected:access.ids.length + " selected" }[access.mode];
+  }).catch(() => {});
+  els.settingsLibraryCount.textContent = `${state.prompts.length} items, including Trash. Set up encrypted folder backups here.`;
   els.settingsTools.textContent = [state.meta.tools?.codexExec ? "Codex available" : "Codex not found", state.meta.tools?.claudePrint ? "Claude available" : "Claude not found"].join(" / ");
   els.settingsDialog.showModal();
 });
@@ -2231,19 +2309,6 @@ $("#quitDesktop").addEventListener("click", async () => {
     if (!response.ok) throw new Error();
     document.body.textContent = "Prompt Keeper is closed. You can close this tab.";
   } catch { showToast("Could not quit. Wait for any running task and try again."); }
-});
-$("#checkUpdate").addEventListener("click", async event => {
-  const button = event.currentTarget, status = $("#updateStatus");
-  button.disabled = true;
-  status.parentElement.hidden = false;
-  status.textContent = "Checking GitHub…";
-  try {
-    const response = await fetch("/api/update");
-    if (!response.ok) throw new Error();
-    const result = await response.json();
-    status.textContent = result.available ? `Version ${result.latest} is available.` : "You’re up to date.";
-  } catch { status.textContent = "Couldn’t check GitHub. Try again or view the releases."; }
-  finally { button.disabled = false; }
 });
 function openChatSetup() {
   const prompt = state.mode === "library" ? selectedPrompt() : null;
@@ -2402,7 +2467,7 @@ els.recoverDraftBtn.addEventListener("click", async () => {
     if (!response.ok) throw new Error("Could not load the latest library.");
     const latest = await response.json();
     const merged = mergePrompts(draft.basePrompts, draft.prompts, latest.store.prompts);
-    const copies = merged.conflicts.map((p) => ({ ...p, id: uid(), title: `${p.title.slice(0, 168)} (recovered)`, deletedAt: "", updatedAt: nowIso() }));
+    const copies = merged.conflicts.map((p) => ({ ...p, shortcut: "", pinned: false, id: uid(), title: `${p.title.slice(0, 168)} (recovered)`, deletedAt: "", updatedAt: nowIso() }));
     state.prompts = [...copies, ...merged.prompts];
     state.basePrompts = latest.store.prompts.slice();
     state.serverRevision = latest.revision;
@@ -2434,6 +2499,10 @@ document.addEventListener("click", (event) => { if (!els.promptMenu.contains(eve
 els.restorePromptBtn.addEventListener("click", restoreDeletedPrompt);
 els.captureForm.addEventListener("submit", capturePrompt);
 els.captureCancelBtn.addEventListener("click", () => els.captureDialog.close());
+els.captureDialog.addEventListener("close", () => {
+  clearTimeout(similarityTimer);
+  if (captured && !closeAfterCapture && !openingSimilar) document.dispatchEvent(new Event("promptKeeperCaptureClose"));
+});
 
 els.retrySaveBtn.addEventListener("click", () => state.loaded ? void saveStore() : void loadStore().catch(showLoadError));
 els.resetFiltersBtn.addEventListener("click", () => resetFilters({ view: state.view }));
@@ -2497,6 +2566,28 @@ els.favoriteBtn.addEventListener("click", () => {
   scheduleSave();
 });
 
+$("#pinInput").addEventListener("change", event => {
+  updatePrompt(state.selectedId, { pinned: event.target.checked });
+  scheduleSave();
+});
+$("#shortcutInput").addEventListener("change", event => {
+  const field = event.target, prompt = selectedPrompt();
+  const raw = field.value.trim().toLowerCase();
+  const shortcut = raw && (raw.startsWith("/") ? raw : "/" + raw);
+  if (shortcut && !/^\/[a-z0-9_-]{1,32}$/.test(shortcut)) {
+    field.value = prompt.shortcut || "";
+    showToast("Use 1–32 letters, numbers, underscores or hyphens.");
+    return;
+  }
+  if (shortcut && state.prompts.some(p => p.id !== prompt.id && p.shortcut === shortcut)) {
+    field.value = prompt.shortcut || "";
+    showToast("That shortcut is taken. Try a different name.");
+    return;
+  }
+  field.value = shortcut;
+  updatePrompt(prompt.id, { shortcut });
+  scheduleSave();
+});
 els.titleInput.addEventListener("input", () => {
   const prompt = selectedPrompt();
   if (!prompt) return;
@@ -2558,6 +2649,10 @@ els.contentInput.addEventListener("input", () => {
   if (!prompt) return;
   updatePrompt(prompt.id, { content: els.contentInput.value });
   const updated = selectedPrompt();
+  const priorOptions = inputOptions(prompt);
+  for (const [key, choices] of Object.entries(inputOptions(updated))) {
+    if (!state.variables[key] || state.variables[key] === priorOptions[key]?.[0]) state.variables[key] = choices[0];
+  }
   renderPromptBrief(updated);
   renderOptimizerBrief(updated);
   renderVariables(updated);
@@ -2602,7 +2697,7 @@ els.compareUnchanged.addEventListener("change", renderComparison);
 
 els.variableFields.addEventListener("input", (event) => {
   const target = event.target;
-  if (!(target instanceof HTMLInputElement) || !target.dataset.var) return;
+  if (!target.matches("input,select") || !target.dataset.var) return;
   state.variables[target.dataset.var] = target.value;
   refreshUsePreview();
 });
@@ -2819,10 +2914,14 @@ setupSharedBanks({
   },
 });
 setupVault({ copyText, confirmAction, downloadJson });
+setupPortable({ headers: requestHeaders, review: reviewBackup, native: nativeMessage });
+setupPreferences({ prompts: () => state.prompts, headers: requestHeaders, toast: showToast });
 loadStore().then(() => {
   if (LAUNCHER_MODE) openLauncher({ refresh: false });
   else {
     const url = new URL(location.href);
+    if (captured) reviewSelection();
+    else setupUpdates(state.meta.release?.version);
     if (url.searchParams.has("prompt")) {
       openLibraryItem(url.searchParams.get("prompt"));
       url.searchParams.delete("prompt");

@@ -56,4 +56,26 @@ test("the browser extension inserts a filled prompt into the selected draft with
     if (selector === "textarea") assert.ok(content.startsWith("Draft: "));
     assert.equal(await page.locator("body").getAttribute("data-sent"), null);
   }
+  await page.evaluate(() => {
+    const region = document.createElement("pre");
+    region.textContent = "My selection\nKeep this formatting.";
+    document.body.append(region);
+    getSelection().selectAllChildren(region);
+  });
+  const [capture] = await Promise.all([
+    context.waitForEvent("page", { timeout: 15000 }),
+    worker.evaluate(async url => {
+      const [tab] = await chrome.tabs.query({ url });
+      await captureSelection({ selectionText: "My selection Keep this formatting." }, tab);
+    }, page.url()),
+  ]);
+  await capture.locator("#captureDialog[open]").waitFor();
+  assert.ok(!capture.url().includes("selection"));
+  assert.equal(await capture.inputValue("#captureContent"), "My selection\nKeep this formatting.");
+  assert.equal((await server.state()).store.prompts.length, 2);
+  const closed = capture.waitForEvent("close", { timeout: 12000 });
+  await capture.fill("#captureTitle", "From a chat");
+  await capture.getByRole("button", { name: "Create prompt" }).click();
+  await closed;
+  assert.ok((await server.state()).store.prompts.some(p => p.title === "From a chat" && p.content === "My selection\nKeep this formatting."));
 });

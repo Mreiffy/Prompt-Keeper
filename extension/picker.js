@@ -24,3 +24,11 @@ if (new URLSearchParams(location.search).has("insert")) {
   });
   document.addEventListener("promptKeeperPickerClose", () => chrome.runtime.sendMessage({ type: "close" }).catch(() => {}));
 }
+
+if (new URLSearchParams(location.search).has("capture")) {
+  document.addEventListener("promptKeeperRequestCapture", async () => {
+    const data = await chrome.runtime.sendMessage({ type: "capture" }).catch(() => null);
+    document.dispatchEvent(new CustomEvent("promptKeeperCapture", { detail: data?.selection }));
+  }, { once: true });
+  document.addEventListener("promptKeeperCaptureClose", () => chrome.runtime.sendMessage({ type: "close" }).catch(() => {}));
+}

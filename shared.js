@@ -1,5 +1,5 @@
 import { appFetch as fetch } from "./browser-access.js";
-import { isCommand, itemText, itemVariables } from "./template.js";
+import { isCommand, itemText, itemVariables, inputControl, inputOptions } from "./template.js";
 
 export function setupSharedBanks({
   token,
@@ -141,7 +141,7 @@ export function setupSharedBanks({
   function pendingInvites(list) {
     return list
       .map((i) =>
-        row(h(i.recipient || "One-time invitation code"), btn("revoke", "Cancel invitation", "ghost", i.id))
+        row(h(i.recipient || "One-time invitation code") + (i.bank ? (i.role === "viewer" ? " · Viewer" : " · Editor") : ""), btn("revoke", "Cancel invitation", "ghost", i.id))
       )
       .join("");
   }
@@ -149,7 +149,8 @@ export function setupSharedBanks({
     let title = "Shared banks",
       html = "";
     const b = detail?.bank,
-      owner = b && b.owner === home?.me.id;
+      owner = b && b.owner === home?.me.id,
+      viewer = !owner && (view === "prompt" ? prompt?.role ?? b?.role : b?.role) === "viewer";
     back.hidden = ["home", "people", "setup", "offline", "loading"].includes(view);
     back.textContent = "‹ Back";
     if (view === "loading" || view === "offline") {
@@ -170,7 +171,7 @@ export function setupSharedBanks({
             home.incoming
               .map((i) =>
                 row(
-                  `<strong>${h(i.bank)}</strong><small>Invited by ${h(i.sender)}</small>`,
+                  `<strong>${h(i.bank)}</strong><small>Invited by ${h(i.sender)} · ${i.role === "viewer" ? "Viewer" : "Editor"}</small>`,
                   btn("accept", "Join", "primary", i.id) + btn("decline", "Decline", "ghost", i.id)
                 )
               )
@@ -183,7 +184,7 @@ export function setupSharedBanks({
                   "openBank",
                   i.id,
                   i.name,
-                  (i.owner === home.me.id ? "Owner · " : "") +
+                  (i.owner === home.me.id ? "Owner · " : i.role === "viewer" ? "Viewer · " : "Editor · ") +
                     (i.paused ? "Paused · " : "") +
                     i.people +
                     (i.people === 1 ? " member" : " members")
@@ -212,7 +213,7 @@ export function setupSharedBanks({
       html =
         `<p class="shared-intro">Choose where to share a copy of <strong>${h(pending.title)}</strong>.</p>` +
         home.banks
-          .filter((i) => !i.paused)
+          .filter((i) => !i.paused && i.role !== "viewer")
           .map((i) =>
             linkRow("publishTo", i.id, i.name, i.people + (i.people === 1 ? " member" : " members"))
           )
@@ -229,21 +230,21 @@ export function setupSharedBanks({
       html = tabs("Prompts", "bank", "Members", "members");
       if (b.paused) html += empty("Sharing is paused. Only you can open this bank.");
       if (view === "bank") {
-        html += `<div class="shared-actions">${btn("newPrompt", "Add prompt", "primary")}${owner && !b.paused ? btn("invite", "Invite people") : ""}${btn("refresh", "Refresh", "ghost")}</div>`;
+        html += `<div class="shared-actions">${viewer ? '<span class="muted">View only</span>' : btn("newPrompt", "Add prompt", "primary")}${owner && !b.paused ? btn("invite", "Invite people") : ""}${btn("refresh", "Refresh", "ghost")}</div>`;
         html += detail.prompts.length
           ? '<div class="shared-list">' +
             detail.prompts
               .map((i) => linkRow("openPrompt", i.id, i.title, i.kind === "command" ? "Command" : "Prompt"))
               .join("") +
             "</div>"
-          : empty("Add a prompt from your library or write one for this bank.");
+          : empty(viewer ? "This bank has no prompts yet." : "Add a prompt from your library or write one for this bank.");
       } else {
         if (owner && !b.paused) html += btn("invite", "Invite people", "primary");
         html += detail.members
           .map((i) =>
             row(
-              `<strong>${h(i.name)}${i.id === home.me.id ? " (you)" : ""}</strong><small>${b.owner === i.id ? "Owner" : "Member"}</small>`,
-              owner && i.id !== home.me.id ? btn("removeMember", "Remove", "ghost", i.id) : ""
+              `<strong>${h(i.name)}${i.id === home.me.id ? " (you)" : ""}</strong><small>${b.owner === i.id ? "Owner" : i.role === "viewer" ? "Viewer" : "Editor"}</small>`,
+              owner && i.id !== home.me.id ? btn("changeRole", i.role === "viewer" ? "Make editor" : "Make viewer", "", i.id) + btn("removeMember", "Remove", "ghost", i.id) : ""
             )
           )
           .join("");
@@ -259,7 +260,7 @@ export function setupSharedBanks({
       }
     } else if (view === "invite") {
       title = "Invite to " + b.name;
-      html = `<p class="shared-intro">Members can read and edit this bank’s prompts.</p>${btn("bankCode", "Create invitation code", "primary")}`;
+      html = `${field("Access", '<select name="role"><option value="viewer">Viewer</option><option value="editor">Editor</option></select>')}<p class="shared-intro">Viewers can copy prompts. Editors can also add, change and remove them.</p>${btn("bankCode", "Create invitation code", "primary")}`;
       const people = home.friends.filter((f) => !detail.members.some((m) => m.id === f.id));
       if (people.length)
         html +=
@@ -289,13 +290,14 @@ export function setupSharedBanks({
       html = `<form data-form="save">${source}${field("Title", `<input name="title" value="${h(draft.title)}" required maxlength="180">`)}${field("Type", `<select name="kind"><option value="prompt">Prompt</option><option value="command" ${draft.kind === "command" ? "selected" : ""}>Terminal command</option></select>`)}${field("Text", `<textarea name="content" rows="7" maxlength="100000" required>${h(draft.content)}</textarea>`)}<p class="muted">The title and text are shared with everyone in this bank.</p><div class="shared-actions">${submit(draft.revision ? "Save changes" : "Add to bank")}${conflict ? btn("saveCopy", "Save as a separate prompt") : ""}</div></form>`;
     } else if (view === "prompt") {
       title = prompt.title;
-      html = `<div class="shared-actions">${btn("copyPrompt", isCommand(prompt) ? "Copy command" : "Copy prompt", "primary")}${btn("toLibrary", "Save to my library")}${btn("edit", "Edit")}</div>`;
+      html = `<div class="shared-actions">${btn("copyPrompt", isCommand(prompt) ? "Copy command" : "Copy prompt", "primary")}${btn("toLibrary", "Save to my library")}${viewer ? "" : btn("edit", "Edit")}</div>`;
+      const options = inputOptions(prompt);
       for (const name of itemVariables(prompt))
         html += field(
           name,
-          `<input data-variable="${h(name)}" value="${h(values[name] || "")}" autocomplete="off">`
+          inputControl(`data-variable="${h(name)}"`, name, values, options, h)
         );
-      html += `<pre class="shared-preview"></pre><div class="shared-foot">${btn("refresh", "Refresh", "ghost")}${btn("removePrompt", "Remove from bank", "ghost danger")}</div>`;
+      html += `<pre class="shared-preview"></pre><div class="shared-foot">${btn("refresh", "Refresh", "ghost")}${viewer ? "" : btn("removePrompt", "Remove from bank", "ghost danger")}</div>`;
     }
     heading.textContent = title;
     root.innerHTML = html;
@@ -359,7 +361,7 @@ export function setupSharedBanks({
         conflict = true;
         draw();
       }
-      if (([401, 404, 423].includes(e.status) || e.code === "sharing_paused") && view === "compose") {
+      if (([401, 403, 404, 423].includes(e.status) || e.code === "sharing_paused") && view === "compose") {
         root
           .querySelector("form .shared-actions")
           ?.insertAdjacentHTML(
@@ -435,7 +437,7 @@ export function setupSharedBanks({
         return openPrompt(value);
       case "publishTo":
         await openBank(value);
-        if (view === "pausedBank") return;
+        if (view === "pausedBank" || detail.bank.role === "viewer") return;
         return compose({ ...pending, id: crypto.randomUUID(), revision: 0 });
       case "newPrompt":
         pending = null;
@@ -447,12 +449,12 @@ export function setupSharedBanks({
         return setView("invite");
       case "friendCode":
       case "bankCode": {
-        issued = (await rpc("invite", op === "bankCode" ? { bank } : {})).code;
+        issued = (await rpc("invite", op === "bankCode" ? { bank, role: root.querySelector('[name="role"]').value } : {})).code;
         codeBack = op === "bankCode" ? "members" : "people";
         return setView("code");
       }
       case "inviteFriend":
-        await rpc("invite", { bank, person: value });
+        await rpc("invite", { bank, person: value, role: root.querySelector('[name="role"]').value });
         home = await rpc("home");
         setView("invite");
         return status("Invitation sent.");
@@ -483,6 +485,13 @@ export function setupSharedBanks({
           await loadHome("people");
         }
         return;
+      case "changeRole": {
+        const member = detail.members.find(m => m.id === value);
+        const role = member.role === "viewer" ? "editor" : "viewer";
+        if (!await confirmAction("Change " + member.name + "’s access?", role === "editor" ? "Editors can add, edit and remove shared prompts." : "Viewers can read and copy shared prompts.", "Make " + role)) return;
+        await rpc("setRole", { bank, person: value, role });
+        return openBank(bank, "members");
+      }
       case "removeMember":
         if (
           await confirmAction("Remove this member?", "They will lose access to this bank.", "Remove member")
@@ -650,7 +659,7 @@ export function setupSharedBanks({
     try {
       if (view === "prompt") {
         const latest = await rpc("prompt", { bank: detail.bank.id, id: prompt.id });
-        if (seq !== generation || busy || !dialog.open || latest.revision === prompt.revision) return;
+        if (seq !== generation || busy || !dialog.open || (latest.revision === prompt.revision && latest.role === prompt.role)) return;
         const active = document.activeElement,
           variable = active?.dataset.variable;
         const selection = variable ? [active.selectionStart, active.selectionEnd] : null;
@@ -659,7 +668,7 @@ export function setupSharedBanks({
         const input =
           variable &&
           [...root.querySelectorAll("[data-variable]")].find((el) => el.dataset.variable === variable);
-        if (input) {
+        if (input instanceof HTMLInputElement) {
           input.focus({ preventScroll: true });
           input.setSelectionRange(...selection);
         }

@@ -8,6 +8,8 @@ import { sharedBanksClient } from "./shared-client.mjs";
 import { controlToken, createLocalAccess, listenerProof, matches, readControlKey } from "./local-access.mjs";
 import { atomicWrite, LibraryStorage } from "./storage.mjs";
 import { checkForUpdate, installedRelease } from "./release.mjs";
+import { portableBackups } from "./portable-backup.mjs";
+import { readAgentAccess, writeAgentAccess } from "./agent-access.mjs";
 import { isCommand } from "./template.js";
 import { readVault, validVault, writeVault } from "./vault-store.mjs";
 
@@ -45,7 +47,7 @@ const SECURITY_HEADERS = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
   "Cache-Control": "no-store",
 };
-const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/browser-access.js", "/appearance.js", "/template.js", "/vault.js", "/shared.js", "/vault-crypto.js", "/vault-format.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
+const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/preferences.js", "/browser-access.js", "/appearance.js", "/template.js", "/vault.js", "/shared.js", "/vault-crypto.js", "/vault-format.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -171,6 +173,8 @@ function normalizePrompt(raw, index = 0) {
     tags,
     notes: cleanString(raw?.notes).slice(0, 20_000),
     favorite: Boolean(raw?.favorite),
+    ...(raw?.pinned === true ? { pinned: true } : {}),
+    ...(typeof raw?.shortcut === "string" && /^\/[a-z0-9_-]{1,32}$/.test(raw.shortcut) ? { shortcut: raw.shortcut } : {}),
     deletedAt: cleanDate(raw?.deletedAt),
     createdAt: cleanDate(raw?.createdAt, now),
     updatedAt: cleanDate(raw?.updatedAt, now),
@@ -197,6 +201,7 @@ function normalizeStore(raw) {
 
 const sharedRequest = sharedBanksClient(DATA_DIR);
 const storage = new LibraryStorage(DATA_DIR, { normalize: normalizeStore, starter: starterStore });
+const portable = portableBackups(storage, DATA_DIR);
 function readStoreRecord(ids) {
   try {
     return storage.read(ids);
@@ -489,7 +494,7 @@ async function handleApi(req, res, url) {
           platform: process.platform,
           sessionToken: SESSION_TOKEN,
           storage: "sqlite",
-          backupWarning: storage.backupWarning,
+          backupWarning: storage.backupWarning || portable.status().warning,
           tools: {
             codexExec: Boolean(resolveTool("codex")),
             claudePrint: Boolean(resolveTool("claude")),
@@ -499,6 +504,25 @@ async function handleApi(req, res, url) {
       return;
     }
 
+    if (url.pathname === "/api/portable") {
+      if (req.method === "GET") return sendJson(res, 200, portable.status());
+      if (req.method === "POST") {
+        const input = JSON.parse(await readRequestBody(req, 121_000_000));
+        try { return sendJson(res, 200, await portable.change(input)); }
+        catch (error) {
+          if (error.status === 422) throw new HttpError(422, error.message);
+          throw error;
+        }
+      }
+    }
+    if (url.pathname === "/api/agent-access") {
+      if (req.method === "GET") return sendJson(res, 200, readAgentAccess(DATA_DIR));
+      if (req.method === "PUT") {
+        const access = writeAgentAccess(DATA_DIR, JSON.parse(await readRequestBody(req)));
+        if (!access) throw new HttpError(422, "Choose an agent access mode and valid prompts.");
+        return sendJson(res, 200, access);
+      }
+    }
     if (req.method === "GET" && url.pathname === "/api/mcp-config") {
       sendJson(res, 200, { mcpServers: { "prompt-keeper": {
         command: process.execPath, args: [path.join(__dirname, "mcp.mjs")], env: { PROMPT_KEEPER_DATA_DIR: DATA_DIR },
@@ -545,7 +569,7 @@ async function handleApi(req, res, url) {
       if (req.method === "GET" && !backupRoute[2]) {
         const byId = new Map((current?.store.prompts || []).map(prompt => [prompt.id, prompt]));
         const backedUp = new Set(backup.store.prompts.map(prompt => prompt.id));
-        const prompts = backup.store.prompts.map(prompt => ({ id: prompt.id, title: prompt.title, status: !byId.has(prompt.id) ? "add" : ["title", "content", "collection", "tags", "notes", "favorite", "deletedAt"].some(key => JSON.stringify(prompt[key]) !== JSON.stringify(byId.get(prompt.id)[key])) ? "change" : "unchanged" }));
+        const prompts = backup.store.prompts.map(prompt => ({ id: prompt.id, title: prompt.title, status: !byId.has(prompt.id) ? "add" : ["title", "content", "collection", "tags", "notes", "favorite", "deletedAt", "shortcut", "pinned"].some(key => JSON.stringify(prompt[key]) !== JSON.stringify(byId.get(prompt.id)[key])) ? "change" : "unchanged" }));
         for (const prompt of current?.store.prompts || []) if (!backedUp.has(prompt.id) && !prompt.deletedAt) prompts.push({ id: prompt.id, title: prompt.title, status: "trash" });
         sendJson(res, 200, { backup: { id: backup.id, createdAt: backup.createdAt, reason: backup.reason, promptCount: backup.promptCount, revisionCount: backup.revisionCount }, prompts, libraryRevision, recovering: !current });
         return;
@@ -632,8 +656,8 @@ function localServer() {
 }
 const server = localServer();
 let companion, browserHost = HOST === "::1" ? "[::1]" : "127.0.0.1";
-try { readStoreRecord(); storage.dailyBackup(); } catch { /* Recovery remains available when the library cannot be opened. */ }
-setInterval(() => storage.dailyBackup(), 60 * 60 * 1000).unref();
+try { readStoreRecord(); storage.dailyBackup(); portable.daily(); } catch { /* Recovery remains available when the library cannot be opened. */ }
+setInterval(() => { storage.dailyBackup(); portable.daily(); }, 60 * 60 * 1000).unref();
 function openBrowser(port, code, host) {
   if (!/^PKL-[0-9a-f]{32}$/.test(code) || !["localhost", "127.0.0.1", "[::1]"].includes(host)) throw new Error("Invalid browser handoff.");
   const url = `http://${host}:${port}/#connect=${code}`;

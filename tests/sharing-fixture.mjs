@@ -9,6 +9,7 @@ export async function startSharingFixture() {
   sql.exec("PRAGMA foreign_keys=ON");
   sql.exec(readFileSync(new URL("../sharing/0001_banks.sql", import.meta.url), "utf8"));
   sql.exec(readFileSync(new URL("../sharing/0002_pause.sql", import.meta.url), "utf8"));
+  sql.exec(readFileSync(new URL("../sharing/0003_roles.sql", import.meta.url), "utf8"));
   function statement(query, args = []) {
     const stmt = sql.prepare(query);
     return {

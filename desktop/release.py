@@ -104,6 +104,11 @@ def windows(tmp, out):
     subprocess.run(["go", "build", "-trimpath", "-ldflags", "-s -w -H windowsgui", "-o", str(launcher),
                     str(ROOT / "desktop/windows-launcher.go")], check=True,
                    env={**os.environ, "GOOS":"windows", "GOARCH":"amd64", "CGO_ENABLED":"0"})
+    certificate = os.environ.get("PROMPT_KEEPER_WINDOWS_CERT_SHA1")
+    if certificate:
+        subprocess.run(["signtool", "sign", "/sha1", certificate, "/fd", "SHA256", "/tr",
+                        "http://timestamp.digicert.com", "/td", "SHA256", launcher], check=True)
+        subprocess.run(["signtool", "verify", "/pa", launcher], check=True)
     if os.name == "nt":
         smoke([str(launcher), "--no-browser"], tmp)
     zip_folder(folder, out / "Prompt-Keeper-Windows-x64.zip", folder.name)
@@ -122,6 +127,20 @@ def macos(tmp, out):
         architectures = subprocess.check_output(["lipo", "-archs", binary], text=True).split()
         if set(architectures) != {"arm64", "x86_64"}:
             raise ValueError(f"Expected Apple silicon and Intel in {binary.name}, found {architectures}")
+    identity = os.environ.get("PROMPT_KEEPER_DEVELOPER_ID")
+    profile = os.environ.get("PROMPT_KEEPER_NOTARY_PROFILE")
+    if identity or profile:
+        if not identity or not profile:
+            raise ValueError("Both Developer ID and a notary keychain profile are required.")
+        sign = ["codesign", "--force", "--options", "runtime", "--timestamp", "--sign", identity]
+        subprocess.run([*sign, "--entitlements", ROOT / "desktop/node.entitlements", resources / "runtime/node"], check=True)
+        subprocess.run([*sign, bundle], check=True)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", bundle], check=True)
+        submission = tmp / "notarize.zip"
+        subprocess.run(["ditto", "-c", "-k", "--keepParent", bundle, submission], check=True)
+        subprocess.run(["xcrun", "notarytool", "submit", submission, "--keychain-profile", profile, "--wait"], check=True)
+        subprocess.run(["xcrun", "stapler", "staple", bundle], check=True)
+        subprocess.run(["spctl", "--assess", "--type", "execute", bundle], check=True)
     smoke([resources / "runtime/node", resources / "prompt-keeper/server.mjs"], tmp)
     subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", bundle,
                     out / "Prompt-Keeper-macOS-universal.zip"], check=True)
