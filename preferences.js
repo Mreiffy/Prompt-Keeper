@@ -2,10 +2,33 @@ import { appFetch as fetch } from "./browser-access.js";
 import { isCommand } from "./template.js";
 
 const $ = id => document.getElementById(id);
-export function setupPreferences({ prompts, headers, toast }) {
+export function setupPreferences({ prompts, headers, toast, onAccessChange }) {
   const dialog = $("agentDialog"), mode = $("agentMode"), items = $("agentItems"), status = $("agentStatus");
   const save = $("agentSave");
-  let ids = new Set(), generation = 0;
+  let ids = new Set(), generation = 0, readSequence = 0;
+  const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("prompt-keeper-agent-access") : null;
+  function publish(access) {
+    $("agentSummary").textContent = access
+      ? { off:"MCP is off", regular:"All regular prompts", selected:access.ids.length + " selected" }[access.mode]
+      : "Agent access unavailable";
+    onAccessChange(access);
+  }
+  async function refresh() {
+    const sequence = ++readSequence;
+    try {
+      const response = await fetch("/api/agent-access");
+      if (!response.ok) throw new Error();
+      const access = await response.json();
+      if (sequence === readSequence) publish(access);
+      return access;
+    } catch {
+      if (sequence === readSequence) publish(null);
+      return null;
+    }
+  }
+  // Broadcast invalidation only. Each window checks its own authorized session.
+  if (channel) channel.onmessage = refresh;
+  window.addEventListener("focus", refresh);
   function showMode() {
     $("agentSelection").hidden = mode.value !== "selected";
     status.textContent = mode.value === "selected" ? ids.size + " selected" : "";
@@ -38,9 +61,8 @@ export function setupPreferences({ prompts, headers, toast }) {
     $("agentSelection").hidden = true; items.replaceChildren();
     status.textContent = "Loading…";
     try {
-      const response = await fetch("/api/agent-access");
-      if (!response.ok) throw new Error();
-      const access = await response.json();
+      const access = await refresh();
+      if (!access) throw new Error();
       if (current !== generation) return;
       const available = new Set(prompts().filter(p => !p.deletedAt).map(p => p.id));
       ids = new Set(access.ids.filter(id => available.has(id)));
@@ -50,7 +72,7 @@ export function setupPreferences({ prompts, headers, toast }) {
       showMode(); showItems(); mode.focus();
     } catch { status.textContent = "Couldn’t load agent access. Try again."; }
   }
-  $("manageAgents").onclick = $("chatAgents").onclick = open;
+  $("manageAgents").onclick = $("chatAgents").onclick = $("itemAgentAccess").onclick = open;
   $("agentForm").onsubmit = async event => {
     event.preventDefault();
     if (save.disabled) return;
@@ -59,11 +81,14 @@ export function setupPreferences({ prompts, headers, toast }) {
     try {
       const response = await fetch("/api/agent-access", { method:"PUT", headers:headers(), body:JSON.stringify(access) });
       if (!response.ok) throw new Error();
-      $("agentSummary").textContent = { off:"MCP is off", regular:"All regular prompts", selected:ids.size + " selected" }[access.mode];
+      ++readSequence;
+      publish(await response.json());
+      channel?.postMessage("refresh");
       dialog.close(); toast("Agent access saved");
     } catch { status.textContent = "Couldn’t save. Check the connection and retry."; }
     finally { save.disabled = false; }
   };
+  return { refresh };
 }
 
 export function setupUpdates(version) {

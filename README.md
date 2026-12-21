@@ -48,6 +48,8 @@ The service operator can shut off all hosted bank access by setting the sharing 
 
 The picker verifies the chosen text before inserting it. If a prompt changed while the picker was open, review the new preview and choose **Insert in chat** again. After an app upgrade, update and reload the unpacked extension as well. The MCP tools read regular prompts and exclude Trash, revision history, notes, and the encrypted vault. Neither integration needs a public server or a model-provider API key.
 
+**Check an item’s visibility.** The label beside the collection shows whether connected MCP agents can read the item. Select it to manage access. Quick launcher and the save dialog also show visibility. Changing access affects future requests and does not send a chat message or recall a previous response.
+
 ## Private prompts
 
 Open **Private prompts** in the library navigation. Choose a nonempty password or a PIN of 8–16 digits. The eye beside each field shows or hides what you type. Use **New private prompt** to create an entry, then choose **Save private prompt**. Closing the vault or leaving it idle for five minutes locks it. As you type, an encrypted draft is saved in the current app or browser profile. Unlock again to resume it, then save or discard your changes.

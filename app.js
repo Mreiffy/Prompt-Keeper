@@ -125,6 +125,7 @@ const state = {
   loaded: false,
   focusMode: false,
   meta: {},
+  agentAccess: null,
   serverRevision: "",
   basePrompts: [],
   recoveryDraft: null,
@@ -966,7 +967,8 @@ function selectLauncherPrompt(id, values = Object.create(null)) {
   if (!prompt) return;
   state.launcherId = id; state.launcherValues = values;
   $("#launcherSearchView").hidden = true; $("#launcherPromptView").hidden = false;
-  $("#launcherPromptTitle").textContent = prompt.title; $("#launcherPromptCollection").textContent = prompt.collection;
+  $("#launcherPromptTitle").textContent = prompt.title;
+  renderAgentVisibility();
   const options = inputOptions(prompt);
   $("#launcherVariables").innerHTML = itemVariables(prompt).map(key => `<label class="variable-field"><span>${escapeHtml(key.replaceAll("_", " ").replace(/^./, letter => letter.toUpperCase()))}</span>${inputControl(`data-launcher-var="${escapeHtml(key)}"`, key, state.launcherValues, options, escapeHtml)}</label>`).join("");
   updateLauncherPreview();
@@ -1655,6 +1657,7 @@ function renderDetail() {
   els.contentInput.spellcheck = !command;
   els.improvePromptBtn.hidden = command;
   els.useTitle.textContent = prompt.title;
+  renderAgentVisibility();
   els.useMeta.innerHTML = `<span class="collection-label"><span class="collection-dot" data-color="${collectionColor(prompt.collection)}"></span>${escapeHtml(cleanCollection(prompt.collection))}</span>`;
   renderAuditDates(prompt);
   els.useTags.innerHTML = prompt.tags.map((tag) => `<span class="chip">${escapeHtml(tag)}</span>`).join("");
@@ -1729,7 +1732,26 @@ function render() {
   hydrateIcons();
 }
 
+function agentVisibility(prompt) {
+  if (prompt?.deletedAt || prompt?.kind === "private") return "Hidden from MCP agents";
+  const access = state.agentAccess;
+  if (!access) return "Agent access unavailable";
+  if (access.mode === "off") return "MCP access off";
+  const visible = access.mode === "selected" ? access.ids.includes(prompt?.id) : !isCommand(prompt);
+  return visible ? "Visible to MCP agents" : "Hidden from MCP agents";
+}
+
+function renderAgentVisibility() {
+  const prompt = selectedPrompt();
+  $("#itemAgentLabel").textContent = agentVisibility(prompt);
+  const capture = agentVisibility({ kind: $("#captureType").value });
+  $("#captureVisibility").textContent = capture === "Visible to MCP agents" ? capture + " after saving" : capture;
+  const launched = state.prompts.find(p => p.id === state.launcherId);
+  if (launched) $("#launcherPromptCollection").textContent = launched.collection + " · " + agentVisibility(launched);
+}
+
 function configureCapture() {
+  renderAgentVisibility();
   const command = $("#captureType").value === "command";
   $("#captureHeading").textContent = command ? "New terminal command" : "New prompt";
   $("#captureLabel").textContent = command ? "Command" : "Prompt";
@@ -2489,9 +2511,7 @@ $("#mobileFiltersBtn").addEventListener("click", (event) => {
 els.emptyNewBtn.addEventListener("click", createPrompt);
 els.settingsBtn.addEventListener("click", () => {
   $("#quitDesktop").hidden = !state.meta.canQuit;
-  fetch("/api/agent-access").then(r => r.ok ? r.json() : null).then(access => {
-    if (access) $("#agentSummary").textContent = { off:"MCP is off", regular:"All regular prompts", selected:access.ids.length + " selected" }[access.mode];
-  }).catch(() => {});
+  void preferences.refresh();
   els.settingsLibraryCount.textContent = `${state.prompts.length} items, including Trash. Set up encrypted folder backups here.`;
   els.settingsTools.textContent = [state.meta.tools?.codexExec ? "Codex available" : "Codex not found", state.meta.tools?.claudePrint ? "Claude available" : "Claude not found"].join(" / ");
   els.settingsDialog.showModal();
@@ -3118,7 +3138,11 @@ setupSharedBanks({
 });
 setupVault({ copyText, confirmAction, downloadJson });
 setupPortable({ headers: requestHeaders, review: reviewBackup, native: nativeMessage });
-setupPreferences({ prompts: () => state.prompts, headers: requestHeaders, toast: showToast });
+const preferences = setupPreferences({
+  prompts: () => state.prompts, headers: requestHeaders, toast: showToast,
+  onAccessChange: access => { state.agentAccess = access; renderAgentVisibility(); },
+});
+void preferences.refresh();
 loadStore().then(() => {
   if (LAUNCHER_MODE) openLauncher({ refresh: false });
   else {

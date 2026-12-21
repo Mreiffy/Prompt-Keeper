@@ -1,5 +1,6 @@
 import { controlToken, readControlKey } from "../local-access.mjs";
-import { spawn } from "node:child_process";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,6 +11,13 @@ export const fixtures = [
   { id: "one", title: "Company brief", content: "Research {{company}} for [AUDIENCE]. Preserve [company] and [DOC](https://example.com).", collection: "Research", tags: ["research"], notes: "First note", favorite: true, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", lastUsedAt: "", useCount: 0, versions: [], deletedAt: "" },
   { id: "two", title: "A clear explanation", content: "Explain this clearly. Do not invent facts.", collection: "Writing", tags: ["writing"], notes: "", favorite: false, createdAt: "2026-01-02T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z", lastUsedAt: "", useCount: 0, versions: [], deletedAt: "" },
 ];
+
+export function callMcp(config, messages) {
+  const proc = spawnSync(config.command, config.args, { env: { ...process.env, ...config.env }, encoding: "utf8",
+    input: messages.map(([method, params], i) => JSON.stringify({ jsonrpc: "2.0", id: i + 1, method, params })).join("\n") + "\n" });
+  assert.equal(proc.status, 0, proc.stderr);
+  return proc.stdout.trim().split("\n").map(line => JSON.parse(line));
+}
 
 const fixtureAccess = new Map();
 export function localFetch(url, init = {}) {

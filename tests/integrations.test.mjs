@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 import { checkForUpdate, installedRelease } from "../release.mjs";
-import { appDirectory, fixtures, mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
+import { appDirectory, callMcp, fixtures, mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
 
 test("update checks compare stable GitHub versions numerically and handle unavailable releases", async () => {
   const [major, minor] = installedRelease.version.split(".").map(Number);
@@ -19,13 +18,6 @@ test("update checks compare stable GitHub versions numerically and handle unavai
   await assert.rejects(check("invalid"), /stable release/);
   await assert.rejects(checkForUpdate(async () => new Response(null, { status: 404 })), /unavailable/);
 });
-
-function callMcp(config, messages) {
-  const proc = spawnSync(config.command, config.args, { env: { ...process.env, ...config.env }, encoding: "utf8",
-    input: messages.map(([method, params], i) => JSON.stringify({ jsonrpc: "2.0", id: i + 1, method, params })).join("\n") + "\n" });
-  assert.equal(proc.status, 0, proc.stderr);
-  return proc.stdout.trim().split("\n").map(line => JSON.parse(line));
-}
 
 test("the copied MCP configuration runs read-only prompt discovery, rendering, and tools", async t => {
   const server = await startTestServer();

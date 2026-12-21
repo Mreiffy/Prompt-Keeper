@@ -6,7 +6,7 @@ import path from "node:path";
 import { EOL, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { LibraryStorage } from "../storage.mjs";
-import { fixtures, mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
+import { callMcp, fixtures, mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
 
 const { chromium } = await import(process.env.PROMPT_KEEPER_PLAYWRIGHT_MODULE || "playwright");
 const require = createRequire(import.meta.url);
@@ -1175,6 +1175,59 @@ test("shortcuts, pinned prompts and default inputs work across search, launcher 
   assert.equal(await page.locator(".prompt-card").count(),1);
   assert.equal((await server.state()).store.prompts[1].shortcut,"/letter");
   assert.deepEqual(errors, []);
+});
+
+test("agent visibility follows the real MCP permissions across windows, including commands and Trash", async t => {
+  const prompts = [...fixtures,
+    { ...fixtures[1], id:"cmd", kind:"command", collection:"Terminal commands", title:"Example terminal command", content:"echo demo" },
+    { ...fixtures[1], id:"removed", title:"Deleted prompt", deletedAt:new Date().toISOString() },
+  ];
+  const { page, context, server, errors, external } = await setup(t, { prompts });
+  const config = (await (await fetch(server.base + "/api/mcp-config")).json()).mcpServers["prompt-keeper"];
+  const visibleIds = () => {
+    const results = callMcp(config, prompts.map(p => ["tools/call", { name:"get_prompt", arguments:{ id:p.id } }]));
+    return prompts.filter((p, i) => !results[i].result.isError).map(p => p.id);
+  };
+  await textIncludes(page, "#itemAgentLabel", "Visible to MCP agents");
+  const other = await context.newPage();
+  await other.goto(await server.browserUrl());
+  await other.click('[data-view="commands"]');
+  await textIncludes(other, "#itemAgentLabel", "Hidden from MCP agents");
+  assert.deepEqual(visibleIds(), ["one", "two"]);
+  await page.click("#newPromptBtn");
+  await textIncludes(page, "#captureVisibility", "Visible to MCP agents after saving");
+  await page.selectOption("#captureType","command");
+  await textIncludes(page, "#captureVisibility", "Hidden from MCP agents");
+  await page.click("#captureCancelBtn");
+
+  await page.focus("#itemAgentAccess");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#agentMode:enabled");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "agentMode");
+  await page.selectOption("#agentMode","selected");
+  await page.check('#agentItems input[value="cmd"]');
+  await page.click("#agentSave");
+  await textIncludes(page, "#itemAgentLabel", "Hidden from MCP agents");
+  await textIncludes(other, "#itemAgentLabel", "Visible to MCP agents");
+  assert.deepEqual(visibleIds(), ["cmd"]);
+  await page.click('[data-view="trash"]');
+  await textIncludes(page, "#itemAgentLabel", "Hidden from MCP agents");
+  await page.click("#privatePromptsBtn");
+  await textIncludes(page, "#vaultVisibility", "hidden from MCP agents");
+  await page.click("#vaultClose");
+
+  await other.click("#itemAgentAccess");
+  await other.selectOption("#agentMode", "off");
+  await other.click("#agentSave");
+  await textIncludes(other, "#itemAgentLabel", "MCP access off");
+  await page.click('[data-prompt-id="removed"] .card-select');
+  await textIncludes(page, "#itemAgentLabel", "Hidden from MCP agents");
+  assert.deepEqual(visibleIds(), []);
+  await other.route("**/api/agent-access", route => route.abort());
+  await other.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await textIncludes(other, "#itemAgentLabel", "Agent access unavailable");
+  assert.deepEqual(errors, []);
+  assert.deepEqual(external, []);
 });
 
 test("capture flags similar text before saving and agent settings persist", async t => {
