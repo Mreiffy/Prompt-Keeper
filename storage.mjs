@@ -185,7 +185,18 @@ export class LibraryStorage {
       if (this.revision() !== expectedRevision) {
         const error = new Error("The library changed in another window."); error.status = 409; throw error;
       }
+      // Validate new assignments against the final rows inside the transaction.
+      // Existing duplicates can still be opened, edited and repaired individually.
+      const assignments = new Set();
+      const previous = db.prepare("SELECT json_extract(payload,'$.shortcut') AS shortcut FROM prompts WHERE id=?");
+      for (const p of store.prompts) {
+        if (p.shortcut && previous.get(p.id)?.shortcut !== p.shortcut) assignments.add(p.shortcut);
+      }
       this.writeRows(db, store, partial);
+      if (assignments.size) {
+        const duplicate = db.prepare("SELECT json_extract(payload,'$.shortcut') AS shortcut FROM prompts WHERE shortcut IN (SELECT value FROM json_each(?)) GROUP BY shortcut HAVING count(*) > 1 LIMIT 1").get(JSON.stringify([...assignments]));
+        if (duplicate) throw Object.assign(new Error(`Shortcut ${duplicate.shortcut} is taken. Choose another shortcut.`), { status: 422 });
+      }
       if (partial && db.prepare("SELECT count(*) AS total FROM prompts").get().total > 5000) {
         const error = new Error("The library can hold up to 5,000 prompts."); error.status = 422; throw error;
       }

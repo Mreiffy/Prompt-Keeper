@@ -5,7 +5,8 @@ import { test } from "node:test";
 import path from "node:path";
 import { EOL, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import { mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
+import { LibraryStorage } from "../storage.mjs";
+import { callMcp, fixtures, mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
 
 const { chromium } = await import(process.env.PROMPT_KEEPER_PLAYWRIGHT_MODULE || "playwright");
 const require = createRequire(import.meta.url);
@@ -35,6 +36,11 @@ async function saveAfter(page, action) {
 const textIncludes = (page, selector, text) => page.waitForFunction(({ selector, text }) => document.querySelector(selector)?.textContent.includes(text), { selector, text });
 async function createPrompt(page, title, content) {
   await page.click("#newPromptBtn"); await page.fill("#captureTitle", title); await page.fill("#captureContent", content); await page.locator('#captureForm button[type="submit"]').click(); await saved(page);
+}
+async function startPrivateCapture(page, title, content) {
+  await page.click("#newPromptBtn"); await page.selectOption("#captureType", "private");
+  await page.fill("#captureTitle", title); await page.fill("#captureContent", content);
+  await page.click("#captureSave");
 }
 async function edit(page, id) { if (id) await page.locator(`[data-prompt-id="${id}"] .card-select`).click(); await page.click("#editToggleBtn"); }
 
@@ -489,6 +495,25 @@ test("automated accessibility checks cover library, editor, settings, and mobile
   await page.setViewportSize({ width: 390, height: 844 }); await t.test("mobile", () => audit("mobile"));
 });
 
+test("the insert shortcut does not copy or run later while the extension is connecting", async t => {
+  const { page, server } = await setup(t);
+  await page.goto(server.base + "/?launcher=1&insert=test");
+  await page.click('[data-launcher-id="two"]');
+  await page.evaluate(() => navigator.clipboard.writeText("Keep this clipboard"));
+  await page.keyboard.press("Control+Enter");
+  await textIncludes(page, "#launcherMissing", "Wait for");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Keep this clipboard");
+  await page.evaluate(() => document.dispatchEvent(new Event("promptKeeperInsertReady")));
+  await textIncludes(page, "#launcherMissing", "Ready to insert");
+  assert.equal((await server.state()).store.prompts.find(p=>p.id==="two").useCount, 0);
+  await page.setViewportSize({width:320, height:740});
+  assert.ok(await page.locator("#launcherPromptView").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.ok(await page.locator("#launcherInsertBtn").evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+  await page.click("#launcherCopyBtn");
+  await textIncludes(page, "#launcherMissing", "Copied");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), fixtures[1].content);
+});
+
 test("quick launcher searches, fills variables, copies, and supports keyboard and small screens", async t => {
   const { page, server, errors } = await setup(t, { audit: true });
   await page.keyboard.press("Control+k"); await page.waitForSelector("#launcherDialog[open]");
@@ -543,7 +568,7 @@ test("dated backup review and restore keep newer prompts recoverable", async t =
   await page.locator(`[data-review-backup="${backup.id}"]`).click();
   await textIncludes(page, "#backupReviewSummary", "1 changed");
   assert.match(await page.locator("#backupReviewSummary").innerText(), /1 moved to Trash/);
-  assert.match(await page.locator("#backupReviewPrompts").innerText(), /Company brief.*Change.*Newer prompt.*Keep in Trash/s);
+  assert.match(await page.locator("#backupReviewPrompts").innerText(), /Company brief.*Change.*Newer prompt.*Move to Trash/s);
   await page.screenshot({ path: path.join(evidence, "backup-review.png") });
   const before = await server.state(); await page.click("#backupsCloseBtn"); assert.deepEqual((await server.state()).store, before.store);
   await page.click("#settingsBtn"); await page.click("#openBackupsBtn"); await page.locator(`[data-review-backup="${backup.id}"]`).click();
@@ -759,6 +784,68 @@ test("private password vault locks, persists, and stays out of regular data", as
   assert.deepEqual(errors, []);
 });
 
+test("private capture clears on cancellation or lock and preserves an earlier encrypted draft", async t => {
+  const { page, server, errors, external } = await setup(t, { audit:true });
+  const original = (await server.state()).store;
+  const title = "Isolated selection", body = "  Private material\nPreserve the indent.\n";
+  const drafts = () => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("promptKeeper.privateDraft.")));
+  await page.click("#newPromptBtn");
+  await page.fill("#captureContent", fixtures[0].content);
+  await textIncludes(page, "#similarText", "Already saved");
+  await page.setViewportSize({width:612, height:470});
+  await page.selectOption("#captureType","private");
+  assert.equal(await page.locator("#similarNotice").isVisible(), false);
+  assert.equal(await page.locator("#captureSave").innerText(), "Continue to Private");
+  assert.ok(await page.locator("#captureDialog").evaluate(el => el.scrollHeight <= el.clientHeight + 1));
+  await page.setViewportSize({width:1440, height:1000});
+  await page.fill("#captureTitle", title);
+  await page.fill("#captureContent", body);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector("#captureContent").value);
+  assert.equal(await page.inputValue("#captureTitle"), "");
+  await startPrivateCapture(page, title, body);
+  await page.waitForSelector("#vaultSecret");
+  await page.evaluate(() => window.dispatchEvent(new Event("promptKeeperLockPrivate")));
+  assert.equal(await page.isVisible("#vaultDialog"), false);
+  assert.equal(await page.inputValue("#captureContent"), "");
+  assert.deepEqual(await drafts(), []);
+  assert.equal((await (await fetch(server.base+"/api/vault")).json()).vault, null);
+
+  await page.click("#privatePromptsBtn");
+  await page.fill("#vaultSecret", "test"); await page.fill("#vaultConfirm", "test"); await page.click("#vaultSubmit");
+  await page.click("#vaultNew"); await page.fill("#vaultTitle", "Earlier draft"); await page.fill("#vaultContent", "Earlier edits");
+  await page.click("#vaultLock");
+  const [earlier] = await drafts();
+  assert.ok(earlier);
+  await startPrivateCapture(page, title, body);
+  await page.fill("#vaultSecret", "wrong"); await page.click("#vaultSubmit");
+  await textIncludes(page, "#vaultStatus", "Could not unlock");
+  assert.equal(await page.inputValue("#vaultTitle"), "");
+  await page.fill("#vaultSecret", "test"); await page.click("#vaultSubmit");
+  await page.waitForSelector("#vaultEditor");
+  await textIncludes(page, "#vaultStatus", "Encrypted draft saved");
+  assert.equal(await page.inputValue("#vaultContent"), body);
+  assert.equal(await page.locator("#vaultList").textContent(), "");
+  assert.equal((await drafts()).length, 2);
+  assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes(title));
+  await page.addScriptTag({path:process.env.PROMPT_KEEPER_AXE_PATH || require.resolve("axe-core/axe.min.js")});
+  assert.deepEqual(await page.evaluate(async () => (await axe.run({runOnly:["color-contrast","label","button-name"]})).violations.map(v=>v.id)), []);
+  await page.getByRole("button",{name:"Save private prompt"}).click();
+  await textIncludes(page,"#vaultStatus","Private prompt saved");
+  assert.deepEqual(await drafts(), [earlier]);
+  await page.click("#vaultList [data-draft]");
+  assert.equal(await page.inputValue("#vaultContent"), "Earlier edits");
+  await page.click("#vaultLock");
+  await startPrivateCapture(page, "Disposable selection", "Discard me");
+  await page.fill("#vaultSecret", "test"); await page.click("#vaultSubmit");
+  await page.click("#vaultDiscard"); await page.click("#confirmAcceptBtn");
+  await textIncludes(page,"#vaultStatus","Draft discarded");
+  assert.deepEqual(await drafts(), [earlier]);
+  await page.click("#vaultLock");
+  assert.deepEqual((await server.state()).store, original);
+  assert.deepEqual(errors, []); assert.deepEqual(external, []);
+});
+
 test("changing recovery credentials keeps vault contents and rejects stale writers", async t => {
   const { page, context, server } = await setup(t);
   const openVault = async (tab, password) => {
@@ -807,9 +894,16 @@ test("PIN vault supports a user-verified platform passkey and PIN fallback", asy
   await page.click("#vaultDeviceSetup"); await textIncludes(page, "#vaultStatus", "Device unlock enabled");
   await page.click("#vaultChangeCredential"); await page.fill("#vaultCurrent","14725836");
   await page.fill("#vaultSecret","96385274"); await page.fill("#vaultConfirm","96385274"); await page.click("#vaultSubmit"); await textIncludes(page,"#vaultStatus","PIN changed");
-  await page.click("#vaultLock"); await page.click("#privatePromptsBtn"); await page.locator("#vaultDeviceUnlock").waitFor();
+  await page.click("#vaultLock");
+  await startPrivateCapture(page, "Passkey capture", "Only after device verification.");
+  await page.locator("#vaultDeviceUnlock").waitFor();
   assert.equal(await page.evaluate(() => document.activeElement.id), "vaultDeviceUnlock"); await page.click("#vaultDeviceUnlock");
-  await page.locator("#vaultWorkspace").waitFor();
+  await page.locator("#vaultEditor").waitFor();
+  assert.equal(await page.inputValue("#vaultContent"), "Only after device verification.");
+  await page.getByRole("button", {name:"Save private prompt"}).click();
+  await textIncludes(page, "#vaultStatus", "Private prompt saved");
+  await page.click("#vaultLock"); await page.click("#privatePromptsBtn"); await page.click("#vaultDeviceUnlock");
+  await textIncludes(page, "#vaultList", "Passkey capture");
   await page.click("#vaultDeviceSetup"); await textIncludes(page, "#vaultStatus", "disabled");
   await page.click("#vaultLock"); await page.click("#privatePromptsBtn"); await page.locator("#vaultSecret").waitFor();
   assert.equal(await page.locator("#vaultDeviceUnlock").isVisible(), false);
@@ -858,7 +952,7 @@ test("terminal commands are saved and copied literally in the library and launch
   assert.equal((await server.state()).store.prompts.find(p=>p.title==="Print literal examples").content, command);
   assert.equal(await page.locator("#variableSection").isHidden(),true);
   assert.equal(await page.locator("#toolsPanel").isHidden(),true);
-  await page.getByRole("button",{name:"Copy command",exact:true}).click();
+  await saveAfter(page, () => page.getByRole("button",{name:"Copy command",exact:true}).click());
   assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),clipboardCommand);
   await page.click("#editToggleBtn"); await page.fill("#collectionInput", "Maintenance");
   await page.click("#useModeBtn"); await saved(page);
@@ -868,7 +962,8 @@ test("terminal commands are saved and copied literally in the library and launch
   await page.reload(); await page.click("#quickLaunchBtn"); await page.fill("#launcherSearch","Print literal examples");
   await page.locator("#launcherResults [role=option]").first().click();
   assert.equal(await page.locator("#launcherVariables input").count(),0);
-  await page.click("#launcherCopyBtn"); assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),clipboardCommand);
+  await saveAfter(page, () => page.click("#launcherCopyBtn"));
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),clipboardCommand);
 });
 
 test("clearing a scoped search and opening a launcher result keep the intended item in view", async t => {
@@ -1175,6 +1270,59 @@ test("shortcuts, pinned prompts and default inputs work across search, launcher 
   assert.deepEqual(errors, []);
 });
 
+test("agent visibility follows the real MCP permissions across windows, including commands and Trash", async t => {
+  const prompts = [...fixtures,
+    { ...fixtures[1], id:"cmd", kind:"command", collection:"Terminal commands", title:"Example terminal command", content:"echo demo" },
+    { ...fixtures[1], id:"removed", title:"Deleted prompt", deletedAt:new Date().toISOString() },
+  ];
+  const { page, context, server, errors, external } = await setup(t, { prompts });
+  const config = (await (await fetch(server.base + "/api/mcp-config")).json()).mcpServers["prompt-keeper"];
+  const visibleIds = () => {
+    const results = callMcp(config, prompts.map(p => ["tools/call", { name:"get_prompt", arguments:{ id:p.id } }]));
+    return prompts.filter((p, i) => !results[i].result.isError).map(p => p.id);
+  };
+  await textIncludes(page, "#itemAgentLabel", "Visible to MCP agents");
+  const other = await context.newPage();
+  await other.goto(await server.browserUrl());
+  await other.click('[data-view="commands"]');
+  await textIncludes(other, "#itemAgentLabel", "Hidden from MCP agents");
+  assert.deepEqual(visibleIds(), ["one", "two"]);
+  await page.click("#newPromptBtn");
+  await textIncludes(page, "#captureVisibility", "Visible to MCP agents after saving");
+  await page.selectOption("#captureType","command");
+  await textIncludes(page, "#captureVisibility", "Hidden from MCP agents");
+  await page.click("#captureCancelBtn");
+
+  await page.focus("#itemAgentAccess");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#agentMode:enabled");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "agentMode");
+  await page.selectOption("#agentMode","selected");
+  await page.check('#agentItems input[value="cmd"]');
+  await page.click("#agentSave");
+  await textIncludes(page, "#itemAgentLabel", "Hidden from MCP agents");
+  await textIncludes(other, "#itemAgentLabel", "Visible to MCP agents");
+  assert.deepEqual(visibleIds(), ["cmd"]);
+  await page.click('[data-view="trash"]');
+  await textIncludes(page, "#itemAgentLabel", "Hidden from MCP agents");
+  await page.click("#privatePromptsBtn");
+  await textIncludes(page, "#vaultVisibility", "hidden from MCP agents");
+  await page.click("#vaultClose");
+
+  await other.click("#itemAgentAccess");
+  await other.selectOption("#agentMode", "off");
+  await other.click("#agentSave");
+  await textIncludes(other, "#itemAgentLabel", "MCP access off");
+  await page.click('[data-prompt-id="removed"] .card-select');
+  await textIncludes(page, "#itemAgentLabel", "Hidden from MCP agents");
+  assert.deepEqual(visibleIds(), []);
+  await other.route("**/api/agent-access", route => route.abort());
+  await other.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await textIncludes(other, "#itemAgentLabel", "Agent access unavailable");
+  assert.deepEqual(errors, []);
+  assert.deepEqual(external, []);
+});
+
 test("capture flags similar text before saving and agent settings persist", async t => {
   const { page, server } = await setup(t);
   const existing = (await server.state()).store.prompts[0];
@@ -1218,4 +1366,231 @@ test("folder backup settings create an encrypted archive, preview it and turn of
   await page.click("#portableReview button");
   await page.locator("#backupReviewView").waitFor({ timeout: 12000 });
   assert.equal(await page.isDisabled("#restoreBackupBtn"),true);
+});
+
+test("returning to the library refreshes idle text and checks stale copies without losing filled inputs", async t => {
+  const { page, server } = await setup(t);
+  const change = async content => {
+    const state = await server.state();
+    const prompt = state.store.prompts.find(p => p.id === "one");
+    const result = await fetch(server.base + "/api/state", {
+      method:"PUT", headers:mutationHeaders(state), body:JSON.stringify({changes:[{...prompt, content}]})
+    });
+    assert.equal(result.status, 200);
+  };
+  await page.fill('[data-var="company"]', "Example");
+  await page.fill('[data-var="audience"]', "staff");
+  await change("First revision for {{company}} and [AUDIENCE].");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await textIncludes(page, "#renderedPrompt", "First revision for Example and staff.");
+
+  await page.evaluate(() => navigator.clipboard.writeText("Previous clipboard"));
+  await change("New revision for {{company}} and [AUDIENCE].");
+  await page.click("#copyPromptBtn");
+  await textIncludes(page, "#toastMessage", "Review it");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Previous clipboard");
+  assert.equal((await server.state()).store.prompts.find(p => p.id === "one").useCount, 0);
+  await saveAfter(page, () => page.click("#copyPromptBtn"));
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "New revision for Example and staff.");
+  await page.screenshot({path:path.join(evidence, "current-copy.png")});
+
+  await page.click("#quickLaunchBtn"); await page.click('[data-launcher-id="one"]');
+  await page.fill('[data-launcher-var="company"]', "Company");
+  await page.fill('[data-launcher-var="audience"]', "readers");
+  await change("Final version for {{company}} and [AUDIENCE].");
+  await page.click("#launcherCopyBtn");
+  await textIncludes(page, "#launcherMissing", "Review it");
+  assert.equal(await page.locator("#launcherPreview").innerText(), "Final version for Company and readers.");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "New revision for Example and staff.");
+  await saveAfter(page, () => page.click("#launcherCopyBtn"));
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Final version for Company and readers.");
+});
+
+test("simultaneous copies add both uses and a racing edit keeps its text", async t => {
+  const { page, context, server } = await setup(t);
+  const other = await context.newPage(); await other.goto(server.base);
+  for (const p of [page, other]) await p.click('[data-prompt-id="two"] .card-select');
+  for (const editing of [false, true]) {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const hold = async route => {
+      if (route.request().method() === "PUT") await gate;
+      await route.continue();
+    };
+    await page.route("**/api/state", hold);
+    try {
+      await page.bringToFront();
+      const pending = page.waitForRequest(r => r.method() === "PUT");
+      await page.click("#copyPromptBtn"); await pending;
+      await other.bringToFront();
+      if (editing) {
+        await edit(other);
+        await saveAfter(other, () => other.fill("#contentInput", "An edit during copy."));
+      } else await saveAfter(other, () => other.click("#copyPromptBtn"));
+    } finally { release(); }
+    await saved(page); await page.unroute("**/api/state", hold);
+    const item = (await server.state()).store.prompts.find(p => p.id === "two");
+    assert.equal(item.useCount, editing ? 3 : 2);
+    if (editing) assert.equal(item.content, "An edit during copy.");
+    assert.equal(await page.isVisible("#recoveryBanner"), false);
+  }
+});
+
+test("two windows assigning a shortcut keep both prompts and offer a new name", async t => {
+  const {page, context, server} = await setup(t);
+  const other = await context.newPage(); await other.goto(server.base);
+  await edit(page, "one"); await edit(other, "two");
+  const assign = async (p, name) => saveAfter(p, async () => {
+    await p.fill("#shortcutInput", name); await p.press("#shortcutInput", "Tab");
+  });
+  await assign(page, "brief");
+  await other.bringToFront();
+  await other.fill("#titleInput", "My second prompt");
+  await assign(other, "/Brief");
+  await textIncludes(other, "#toastMessage", "/brief is taken");
+  const {store} = await server.state();
+  assert.equal(store.prompts.length, 2);
+  assert.equal(store.prompts.find(p=>p.id==="two").title, "My second prompt");
+  assert.deepEqual(store.prompts.filter(p=>p.shortcut==="/brief").map(p=>p.id), ["one"]);
+  await other.screenshot({path:path.join(evidence,"shortcut-conflict.png")});
+  await other.click("#toastAction");
+  assert.equal(await other.evaluate(()=>document.activeElement.id), "shortcutInput");
+  await assign(other,"/explain");
+  await other.click("#quickLaunchBtn"); await other.fill("#launcherSearch","/brief");
+  assert.equal(await other.locator("#launcherResults [role=option]").count(),1);
+  await other.screenshot({path:path.join(evidence,"shortcut.png")});
+});
+
+test("legacy shortcut duplicates require an explicit launcher choice", async t => {
+  const {page} = await setup(t, {prompts:fixtures.map(p=>({...p,shortcut:"/brief"}))});
+  await page.click("#quickLaunchBtn"); await page.fill("#launcherSearch","/brief");
+  await textIncludes(page,"#launcherStatus","multiple items");
+  await page.press("#launcherSearch","Enter");
+  assert.equal(await page.isVisible("#launcherPromptView"),false);
+  await page.press("#launcherSearch","ArrowDown"); await page.press("#launcherSearch","Enter");
+  assert.equal(await page.isVisible("#launcherPromptView"),true);
+});
+
+test("JSON import allows files through 5 MB and rejects the next byte", async t => {
+  const {page, server} = await setup(t);
+  const contents = JSON.stringify([{title:"Boundary", content:"Text"}]);
+  for (const size of [4_999_999, 5_000_000, 5_000_001]) {
+    await page.setInputFiles("#importFile", {name:"size.json",mimeType:"application/json",buffer:Buffer.from(contents.padEnd(size))});
+    if (size <= 5_000_000) await page.click("#confirmCancelBtn");
+    else await textIncludes(page, "#toastMessage", "up to 5 MB");
+  }
+  assert.equal((await server.state()).store.prompts.length,2);
+});
+
+test("a large UTF-8 library exports a restorable one-time archive or explicit raw JSON", async t => {
+  const versions = Array.from({length:30},(_,i)=>({
+    id:"archive-"+i, title:"Older version", label:"Version "+i, content:i+"é".repeat(90_000),
+    createdAt:"2025-01-02T00:00:00.000Z", updatedAt:"2025-01-01T00:00:00.000Z"
+  }));
+  const {page,context,server} = await setup(t,{prompts:[{...fixtures[0],versions},fixtures[1]]});
+  const original = await server.state();
+  const json = JSON.stringify(original.store,null,2);
+  assert.ok(json.length < 5_000_000 && Buffer.byteLength(json) > 5_000_000);
+  await page.click("#settingsBtn"); await page.click("#exportBtn");
+  await textIncludes(page,"#largeExportSize","5 MB");
+  await page.screenshot({path:path.join(evidence,"large-export.png")});
+  await page.setViewportSize({width:320,height:720});
+  assert.ok(await page.locator("#largeExportDialog").evaluate(el=>el.scrollWidth <= el.clientWidth+1));
+  await page.screenshot({path:path.join(evidence,"large-export-mobile.png")});
+  const password = "test archive passphrase";
+  await page.fill("#exportPassword",password); await page.fill("#exportConfirm","different");
+  await page.click("#exportEncrypted"); await textIncludes(page,"#largeExportStatus","don’t match");
+  await page.check("#exportShowPassword");
+  assert.equal(await page.getAttribute("#exportConfirm","type"),"text");
+  await page.keyboard.press("Escape");
+  await page.locator("#largeExportDialog").waitFor({state:"hidden"});
+  await page.click("#exportBtn"); await page.locator("#largeExportDialog").waitFor();
+  assert.equal(await page.inputValue("#exportPassword"),"");
+  assert.equal(await page.getAttribute("#exportPassword","type"),"password");
+  await page.fill("#exportPassword",password); await page.fill("#exportConfirm",password);
+  const download = page.waitForEvent("download",{timeout:30000});
+  await page.click("#exportEncrypted");
+  const file = await download;
+  assert.match(file.suggestedFilename(),/\.pkbackup$/);
+  assert.equal((await (await fetch(server.base+"/api/portable")).json()).enabled,false);
+  assert.equal((await server.state()).revision,original.revision);
+
+  const receiver = await startTestServer({freshLibrary:true});
+  t.after(()=>receiver.stop());
+  const to = await context.newPage();
+  await to.goto(await receiver.browserUrl()); await to.waitForSelector(".prompt-card");
+  await to.click("#settingsBtn"); await to.click("#openBackupsBtn");
+  await to.click("#portablePanel > summary"); await to.click("#portableRestore > summary");
+  await to.setInputFiles("#portableFile",{name:file.suggestedFilename(),mimeType:"application/octet-stream",buffer:await readFile(await file.path())});
+  await to.fill("#portableSecret",password); await to.click("#portableReview button");
+  await to.locator("#restoreBackupBtn").waitFor({timeout:25000}); await to.click("#restoreBackupBtn");
+  await to.locator("#backupsDialog").waitFor({state:"hidden",timeout:25000});
+  const restored = (await receiver.state()).store.prompts.filter(p=>!p.deletedAt);
+  assert.deepEqual(restored, original.store.prompts);
+  await to.close();
+  await page.click("#settingsBtn"); await page.click("#exportBtn");
+  const raw = page.waitForEvent("download"); await page.click("#exportRaw");
+  assert.equal(await readFile(await (await raw).path(),"utf8"),json);
+});
+
+test("backup review explains shortcut conflicts before restoring the prompts", async t => {
+  const shortcut = "/a-very-long-shortcut-for-review";
+  const {page,server} = await setup(t, {prompts:[{...fixtures[0],shortcut:"/original"},{...fixtures[1],shortcut}]});
+  const storage = new LibraryStorage(server.data,{});
+  const backup = storage.createBackup("manual", {version:2,prompts:[{...fixtures[0],title:"New name",shortcut}]});
+  await page.click("#settingsBtn"); await page.click("#openBackupsBtn");
+  await page.locator('[data-review-backup="'+backup.id+'"]').click();
+  await textIncludes(page, "#backupReviewPrompts", "Skip " + shortcut);
+  await textIncludes(page, "#backupReviewPrompts", "Keep /original");
+  await textIncludes(page, "#backupRestoreSafety", "Duplicate shortcuts");
+  await page.setViewportSize({width:320,height:740});
+  assert.ok(await page.locator("#backupReviewPrompts").evaluate(el=>el.scrollWidth <= el.clientWidth+1));
+  await page.screenshot({path:path.join(evidence, "restore-conflict-mobile.png")});
+  await page.click("#restoreBackupBtn"); await page.locator("#backupsDialog").waitFor({state:"hidden"});
+  const {store} = await server.state();
+  assert.equal(store.prompts.find(p=>p.id==="one").title,"New name");
+  assert.equal(store.prompts.find(p=>p.id==="one").shortcut,"/original");
+  assert.ok(store.prompts.find(p=>p.id==="two").deletedAt);
+  assert.equal(store.prompts.find(p=>p.id==="two").shortcut,shortcut);
+});
+
+test("backup review restores missing history alone and offers the same safe choice for mixed changes", async t => {
+  const {page,server} = await setup(t);
+  const state = await server.state();
+  const [one,two] = state.store.prompts;
+  const versions = Array.from({length:30},(_,i)=>({
+    id:"prior-"+i,label:"Old title "+i,title:"Earlier",content:"Historical content "+i,
+    createdAt:"2025-01-02T00:00:00.000Z",updatedAt:"2025-01-01T00:00:00.000Z"
+  }));
+  const storage = new LibraryStorage(server.data,{});
+  const backup = storage.createBackup("manual",{version:2,prompts:[{...one,useCount:88,versions},two]});
+  const review = async id => {
+    await page.click("#settingsBtn"); await page.click("#openBackupsBtn");
+    await page.locator('[data-review-backup="'+id+'"]').click();
+    await page.locator("#backupReviewView").waitFor();
+  };
+  await review(backup.id);
+  await textIncludes(page,"#backupReviewSummary","30 revisions to recover");
+  assert.equal(await page.isEnabled("#restoreBackupBtn"),true);
+  assert.equal(await page.isVisible("#restoreHistoryBtn"),false);
+  await page.screenshot({path:path.join(evidence,"recover-history.png")});
+  await page.click("#restoreBackupBtn"); await page.locator("#backupsDialog").waitFor({state:"hidden"});
+  await textIncludes(page,"#versionCount","30");
+  const restored = await server.state();
+  assert.deepEqual({...restored.store.prompts[0],versions:[]},one);
+  assert.equal(new Set(restored.store.prompts[0].versions.map(v=>v.id)).size,30);
+  await review(backup.id);
+  assert.equal(await page.isDisabled("#restoreBackupBtn"),true);
+  await page.click("#backupsCloseBtn");
+
+  const mixed = storage.createBackup("manual",{version:2,prompts:[{...one,content:"Old text",versions:[{...versions[0],id:"extra"}]}]});
+  await page.setViewportSize({width:320,height:740});
+  await review(mixed.id);
+  assert.ok(await page.locator("#backupReviewView").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await page.screenshot({path:path.join(evidence,"recover-mixed-mobile.png")});
+  await page.click("#restoreHistoryBtn"); await page.locator("#backupsDialog").waitFor({state:"hidden"});
+  const after = await server.state();
+  assert.equal(after.store.prompts[0].versions.length,31);
+  assert.equal(after.store.prompts[0].content,one.content);
+  assert.deepEqual(after.store.prompts[1],two);
 });

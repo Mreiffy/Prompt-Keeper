@@ -102,6 +102,13 @@ final class PrivateVaultDevice: NSObject, WKScriptMessageHandlerWithReply {
 }
 
 final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, NSWindowDelegate {
+    // Every format offered by Save must also be selectable for review and restore.
+    static let libraryFileTypes: [String: UTType] = {
+        var types = ["json": UTType.json]
+        types["pkbackup"] = UTType(filenameExtension: "pkbackup", conformingTo: .data)
+        return types
+    }()
+
     let config: Configuration
     var mainWindow: NSWindow!
     var panel: NSPanel!
@@ -381,13 +388,13 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
                   let filename = body["filename"] as? String, !filename.isEmpty, filename.utf8.count <= 255,
                   filename == (filename as NSString).lastPathComponent, filename != ".", filename != "..",
                   !filename.contains("/"), !filename.contains(":"), !filename.contains("\\"),
-                  (filename as NSString).pathExtension.lowercased() == "json" else {
+                  let fileType = Self.libraryFileTypes[(filename as NSString).pathExtension.lowercased()] else {
                 exportAcknowledgment(webView, requestID: requestID, status: "failed")
                 return
             }
             let savePanel = NSSavePanel()
             savePanel.nameFieldStringValue = filename
-            savePanel.allowedContentTypes = [.json]
+            savePanel.allowedContentTypes = [fileType]
             savePanel.allowsOtherFileTypes = false
             savePanel.begin { response in
                 guard response == .OK, let url = savePanel.url else {
@@ -418,7 +425,7 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         openPanel.canChooseFiles = true
         openPanel.canChooseDirectories = false
         openPanel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        openPanel.allowedContentTypes = [.json]
+        openPanel.allowedContentTypes = Array(Self.libraryFileTypes.values)
         openPanel.begin { response in completionHandler(response == .OK ? openPanel.urls : nil) }
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -511,6 +518,11 @@ do {
     umask(0o077)
     let config = try Configuration()
     if CommandLine.arguments.contains("--self-test") {
+        guard Launcher.libraryFileTypes.count == 2, Launcher.libraryFileTypes["json"] == .json,
+              Launcher.libraryFileTypes["pkbackup"]?.preferredFilenameExtension == "pkbackup" else {
+            fputs("Could not register the library backup file types.\n", stderr)
+            exit(1)
+        }
         guard let icon = Launcher.menuBarIcon(), icon.isTemplate, icon.size.width > 0, icon.size.height > 0 else { exit(1) }
         guard let mainURL = config.windowURL(launcher: false), let launcherURL = config.windowURL(launcher: true), mainURL == config.baseURL, config.trusted(mainURL), config.trusted(launcherURL), URLComponents(url: launcherURL, resolvingAgainstBaseURL: false)?.query == "launcher=1", !config.trusted(URL(string: "https://127.0.0.1:\(config.port)/")), !config.trusted(URL(string: "http://localhost:\(config.port)/")) else { exit(1) }
         print("Configuration valid: port=\(config.port), data=\(config.dataDirectory), bundle=\(config.appDirectory.path), node=\(config.node == nil ? "missing" : "available")")

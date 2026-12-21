@@ -125,6 +125,7 @@ const state = {
   loaded: false,
   focusMode: false,
   meta: {},
+  agentAccess: null,
   serverRevision: "",
   basePrompts: [],
   recoveryDraft: null,
@@ -150,6 +151,7 @@ const state = {
 
 const DRAFT_KEY = `promptKeeper.draft.${crypto.randomUUID()}`;
 const LAUNCHER_MODE = new URLSearchParams(location.search).get("launcher") === "1";
+const INSERT_MODE = LAUNCHER_MODE && new URLSearchParams(location.search).has("insert");
 if (LAUNCHER_MODE) {
   document.body.classList.add("launcher-mode");
   $("#launcherDialog").append($("#appFooter"));
@@ -180,9 +182,10 @@ function hydrateIcons() {
   for (const node of document.querySelectorAll("[data-pending-icon]")) delete node.dataset.pendingIcon;
 }
 
-function showToast(message, action = null) {
+function showToast(message, action = null, actionLabel = "Undo") {
   els.toastMessage.textContent = message;
   els.toastAction.hidden = !action;
+  if (action) els.toastAction.textContent = actionLabel;
   els.toastAction.onclick = action ? () => { action(); els.toast.hidden = true; } : null;
   els.toast.hidden = false;
   clearTimeout(showToast.timer);
@@ -274,6 +277,18 @@ function persistDraft() {
   }
 }
 
+// A copy changes counters, never the user's text. Rebase those increments even
+// when the other window edited, trashed, or used the same prompt.
+function mergeUsage(base, local, remote) {
+  if (!base || !local || !remote) return null;
+  const withoutUsage = ({ useCount, lastUsedAt, ...fields }) => JSON.stringify(fields);
+  const original = withoutUsage(base);
+  const chosen = withoutUsage(local) === original ? remote : withoutUsage(remote) === original ? local : null;
+  if (!chosen) return null;
+  return { ...chosen, useCount: remote.useCount + Math.max(0, local.useCount - base.useCount),
+    lastUsedAt: local.lastUsedAt > remote.lastUsedAt ? local.lastUsedAt : remote.lastUsedAt };
+}
+
 // Three-way merging keeps independent tab edits; conflicting prompt edits need a decision.
 function mergePrompts(base, local, remote) {
   const before = promptsById(base), ours = promptsById(local), theirs = promptsById(remote);
@@ -282,10 +297,40 @@ function mergePrompts(base, local, remote) {
     const b = before.get(id), l = ours.get(id), r = theirs.get(id);
     const same = (a, c) => a === c || JSON.stringify(a) === JSON.stringify(c);
     if (same(l, b)) { if (r) prompts.push(r); }
-    else if (same(r, b) || same(l, r)) { if (l) prompts.push(l); }
-    else { if (r) prompts.push(r); if (l) conflicts.push(l); }
+    else if (same(r, b)) { if (l) prompts.push(l); }
+    else {
+      const merged = mergeUsage(b, l, r);
+      if (merged) prompts.push(merged);
+      else if (same(l, r)) { if (l) prompts.push(l); }
+      else { if (r) prompts.push(r); if (l) conflicts.push(l); }
+    }
   }
-  return { prompts, conflicts };
+  // A stale window can assign a shortcut claimed by another prompt. Retain
+  // the saved owner and all other edits, then offer to rename the new alias.
+  const reserved = new Set(remote.map(p => p.shortcut).filter(Boolean));
+  const collisions = [];
+  for (const [index, p] of prompts.entries()) {
+    const prior = theirs.get(p.id)?.shortcut;
+    if (!p.shortcut || p.shortcut === prior) continue;
+    if (reserved.has(p.shortcut)) {
+      collisions.push(p);
+      prompts[index] = { ...p, shortcut: prior || "" };
+    } else reserved.add(p.shortcut);
+  }
+  return { prompts, conflicts, collisions };
+}
+
+function explainCollisions(collisions) {
+  if (!collisions.length) return;
+  const { id, shortcut } = collisions[0];
+  const message = collisions.length === 1 ? `${shortcut} is taken. Choose another shortcut.` : "Some shortcuts are taken. Choose other names in Edit.";
+  showToast(message, () => {
+    if (!openLibraryItem(id)) return;
+    setEditing(true);
+    $("#detailsPanel").open = true;
+    $("#shortcutInput").focus();
+    $("#shortcutInput").select();
+  }, "Edit shortcut");
 }
 
 function restoreVersions(prompts, canonical) {
@@ -785,43 +830,101 @@ function launcherMatches() {
 
 function renderLauncherResults() {
   const matches = launcherMatches();
+  const query = $("#launcherSearch").value.trim().toLowerCase();
+  const ambiguous = query.startsWith("/") && matches.filter(p => p.shortcut === query).length > 1;
   state.launcherIndex = Math.max(0, Math.min(state.launcherIndex, matches.length - 1));
   $("#launcherStatus").textContent = matches.length ? `${matches.length} prompt${matches.length === 1 ? "" : "s"}${matches.length === 30 ? " shown" : ""}` : "No matching prompts";
+  if (ambiguous) {
+    state.launcherIndex = -1;
+    $("#launcherStatus").textContent = "Shortcut in use by multiple items. Choose one or rename it in Edit.";
+  }
   $("#launcherResults").innerHTML = matches.map((prompt, index) => `<div id="launcher-result-${index}" role="option" aria-selected="${index === state.launcherIndex}" data-launcher-id="${escapeHtml(prompt.id)}"><span class="launcher-result-icon">${icon(prompt.pinned ? "pin" : prompt.favorite ? "star" : "file-text")}</span><div><strong>${escapeHtml(prompt.title)}</strong><p>${prompt.shortcut ? escapeHtml(prompt.shortcut) + " · " : ""}${escapeHtml(prompt.collection)}${prompt.tags.length ? ` · ${escapeHtml(prompt.tags.join(", "))}` : ""}</p></div>${icon("chevron-right")}</div>`).join("");
   $("#launcherSearch").setAttribute("aria-expanded", String(Boolean(matches.length)));
-  if (matches.length) $("#launcherSearch").setAttribute("aria-activedescendant", `launcher-result-${state.launcherIndex}`);
+  if (matches.length && state.launcherIndex >= 0) $("#launcherSearch").setAttribute("aria-activedescendant", `launcher-result-${state.launcherIndex}`);
   else $("#launcherSearch").removeAttribute("aria-activedescendant");
   hydrateIcons();
 }
 
+async function libraryChanges(revision) {
+  const response = await fetch("/api/state", { headers: { "If-None-Match": revision } });
+  if (response.status === 304) return null;
+  if (!response.ok) throw new Error("Refresh failed");
+  return response.json();
+}
+
+function acceptLibrary(payload) {
+  state.prompts = payload.store.prompts;
+  state.basePrompts = state.prompts.slice();
+  state.serverRevision = payload.revision;
+  setWorkspaceMeta(payload.meta);
+}
+
+function idleLibrary() {
+  return state.loaded && !LAUNCHER_MODE && !state.editing && !state.running && !$("dialog[open]");
+}
+
 let refreshSequence = 0;
-async function refreshLauncher({ force = false } = {}) {
-  if ((!force && state.launcherId) || state.launcherBusy || state.saveInFlight || state.saveRevision !== state.savedRevision) return false;
+async function refreshLibrary(view) {
+  const launcher = view === "launcher";
+  if ((launcher && state.launcherId) || state.launcherBusy || state.saveInFlight || state.saveRevision !== state.savedRevision) return false;
   const sequence = ++refreshSequence;
   const revision = state.serverRevision;
   const edits = state.saveRevision;
   try {
-    const response = await fetch("/api/state", { headers: { "If-None-Match": revision } });
-    if (response.status !== 304 && !response.ok) throw new Error("Refresh failed");
-    const payload = response.status === 304 ? null : await response.json();
+    const payload = await libraryChanges(revision);
     // A slow refresh must never replace a newer save or an active edit.
     if (sequence !== refreshSequence || revision !== state.serverRevision || edits !== state.saveRevision ||
-        (!force && (state.launcherId || !$("#launcherDialog").open))) return false;
+        (view === "idle" && !idleLibrary()) || (launcher && (state.launcherId || !$("#launcherDialog").open))) return false;
     if (payload) {
-      state.prompts = payload.store.prompts;
-      state.basePrompts = state.prompts.slice();
-      state.serverRevision = payload.revision;
-      setWorkspaceMeta(payload.meta);
-      if (!force) {
-        if (!LAUNCHER_MODE) render();
-        renderLauncherResults();
-      }
+      acceptLibrary(payload);
+      if (view !== "handoff" && !LAUNCHER_MODE) render();
+      if (launcher) renderLauncherResults();
     }
     return true;
   } catch {
     if (sequence === refreshSequence) $("#launcherStatus").textContent = "Could not refresh. Showing the last loaded library.";
     return false;
   }
+}
+
+// Revalidate at the point of use as focus events alone miss side-by-side
+// windows. A changed preview needs a second, deliberate click.
+async function checkCurrent(prompt, launcher = false) {
+  const revision = state.serverRevision;
+  const base = state.basePrompts.find(p => p.id === prompt.id);
+  const dialog = $("dialog[open]");
+  const warn = message => {
+    if (launcher) $("#launcherMissing").textContent = message;
+    else if ($("#chatDialog").open) $("#chatHandoffStatus").textContent = message;
+    else showToast(message);
+    return false;
+  };
+  let payload;
+  try { payload = await libraryChanges(revision); }
+  catch { return warn("Couldn't check the latest version. Reconnect and try again."); }
+  if ($("dialog[open]") !== dialog || (launcher ? state.launcherId : state.selectedId) !== prompt.id) return false;
+  const sameText = (a, b) => a === b || (a && b && !a.deletedAt && !b.deletedAt &&
+    a.content === b.content && a.title === b.title && isCommand(a) === isCommand(b));
+  if (state.serverRevision !== revision) payload = null; // A newer refresh or save won the race.
+  const latest = (payload?.store.prompts ?? state.basePrompts).find(p => p.id === prompt.id);
+  const clean = !state.saveInFlight && state.savedRevision === state.saveRevision && !state.editing;
+  if (payload && clean) {
+    acceptLibrary(payload);
+    if (!LAUNCHER_MODE) render();
+  }
+  const current = state.prompts.find(p => p.id === prompt.id);
+  if (!launcher && state.selectedId !== prompt.id) return warn("This item is no longer in view. Review the current selection.");
+  if (sameText(prompt, current) && (sameText(base, latest) || sameText(prompt, latest))) return true;
+  if (!clean) return warn("This item changed in another window. Finish saving and review it first.");
+  if (launcher) {
+    if (!current || current.deletedAt) {
+      $("#launcherBackBtn").click();
+      $("#launcherStatus").textContent = "This item is no longer available.";
+      return false;
+    }
+    selectLauncherPrompt(current.id, state.launcherValues);
+  }
+  return warn("This item changed in another window. Review it and try again.");
 }
 
 function openLauncher({ refresh = true } = {}) {
@@ -832,7 +935,7 @@ function openLauncher({ refresh = true } = {}) {
   renderLauncherResults();
   $("#launcherDialog").showModal();
   $("#launcherSearch").focus();
-  if (refresh) void refreshLauncher();
+  if (refresh) void refreshLibrary("launcher");
 }
 
 function closeLauncher() {
@@ -857,15 +960,16 @@ function updateLauncherPreview() {
   $("#launcherCopyBtn").disabled = Boolean(missing.length) || !prompt.content.trim() || state.launcherBusy;
   $("#launcherInsertBtn").disabled = $("#launcherCopyBtn").disabled;
   if (!prompt.content.trim()) $("#launcherMissing").textContent = "Open this item in the library to add text.";
-  else if (!missing.length && !$("#launcherInsertBtn").hidden) $("#launcherMissing").textContent = "Ready to insert";
+  else if (!missing.length && INSERT_MODE) $("#launcherMissing").textContent = $("#launcherInsertBtn").hidden ? "Connecting to chat…" : "Ready to insert";
 }
 
-function selectLauncherPrompt(id) {
+function selectLauncherPrompt(id, values = Object.create(null)) {
   const prompt = state.prompts.find(item => item.id === id && !item.deletedAt);
   if (!prompt) return;
-  state.launcherId = id; state.launcherValues = Object.create(null);
+  state.launcherId = id; state.launcherValues = values;
   $("#launcherSearchView").hidden = true; $("#launcherPromptView").hidden = false;
-  $("#launcherPromptTitle").textContent = prompt.title; $("#launcherPromptCollection").textContent = prompt.collection;
+  $("#launcherPromptTitle").textContent = prompt.title;
+  renderAgentVisibility();
   const options = inputOptions(prompt);
   $("#launcherVariables").innerHTML = itemVariables(prompt).map(key => `<label class="variable-field"><span>${escapeHtml(key.replaceAll("_", " ").replace(/^./, letter => letter.toUpperCase()))}</span>${inputControl(`data-launcher-var="${escapeHtml(key)}"`, key, state.launcherValues, options, escapeHtml)}</label>`).join("");
   updateLauncherPreview();
@@ -875,12 +979,26 @@ function selectLauncherPrompt(id) {
 async function insertLauncherPrompt() {
   const prompt = state.prompts.find(item => item.id === state.launcherId && !item.deletedAt);
   const button = $("#launcherInsertBtn");
-  if (!prompt || button.hidden || button.disabled) return;
+  if (!prompt || button.disabled) return;
+  if (button.hidden) {
+    $("#launcherMissing").textContent = "Wait for Insert in chat or choose Copy prompt.";
+    return;
+  }
+  const id = crypto.randomUUID(), text = launcherText(prompt);
+  const detail = JSON.stringify({ id, text });
+  // Capture the user's exact choice during the trusted click, before awaiting I/O.
+  if (document.dispatchEvent(new CustomEvent("promptKeeperPrepareInsert", { detail, cancelable: true }))) {
+    $("#launcherMissing").textContent = "Update and reload the Prompt Keeper extension, or use Copy prompt.";
+    return;
+  }
+  if (!await checkCurrent(prompt, true) || button.disabled || text !== launcherText(prompt)) {
+    document.dispatchEvent(new CustomEvent("promptKeeperCancelInsert", { detail }));
+    return;
+  }
   state.launcherBusy = true;
   updateLauncherPreview();
   try {
     const ok = await new Promise(resolve => {
-      const id = crypto.randomUUID();
       const finish = result => { clearTimeout(timer); document.removeEventListener("promptKeeperInsertResult", receive); resolve(result); };
       const timer = setTimeout(() => finish(false), 5000);
       const receive = event => {
@@ -888,7 +1006,7 @@ async function insertLauncherPrompt() {
         if (result.id === id) finish(result.ok);
       };
       document.addEventListener("promptKeeperInsertResult", receive);
-      document.dispatchEvent(new CustomEvent("promptKeeperInsert", { detail: JSON.stringify({ id, text: launcherText(prompt) }) }));
+      document.dispatchEvent(new CustomEvent("promptKeeperInsert", { detail }));
     });
     if (!ok) {
       $("#launcherMissing").textContent = "Click the message box in your chat and try again, or use Copy prompt.";
@@ -903,6 +1021,7 @@ async function insertLauncherPrompt() {
 async function copyLauncherPrompt() {
   const prompt = state.prompts.find(item => item.id === state.launcherId && !item.deletedAt);
   if (!prompt || $("#launcherCopyBtn").disabled) return;
+  if (!await checkCurrent(prompt, true) || $("#launcherCopyBtn").disabled) return;
   state.launcherBusy = true; updateLauncherPreview();
   try {
     if (!await copyText(launcherText(prompt), "Prompt")) { $("#launcherMissing").textContent = "Copy failed. Try again."; return; }
@@ -945,29 +1064,47 @@ async function reviewBackup(id) {
     $("#backupsStatus").textContent = "Backup verified";
     $("#backupReviewTitle").textContent = fullTimestamp(payload.backup.createdAt);
     const counts = status => payload.prompts.filter(prompt => prompt.status === status).length;
-    $("#backupReviewSummary").textContent = `${counts("change")} changed · ${counts("add")} restored · ${counts("trash")} moved to Trash · ${counts("unchanged")} unchanged`;
-    const labels = { add: "Restore", change: "Change", trash: "Keep in Trash", unchanged: "Unchanged" };
-    $("#backupReviewPrompts").innerHTML = payload.prompts.filter(prompt => prompt.status !== "unchanged").map(prompt => `<div><span>${escapeHtml(prompt.title)}</span><small>${labels[prompt.status]}</small></div>`).join("") || '<p class="muted">All prompt content already matches this backup.</p>';
-    $("#backupRestoreSafety").textContent = payload.recovering ? "The damaged database will be preserved before recovery." : "Your current library will be backed up first. Newer prompts will stay in Trash.";
+    const revisions = n => `${n} revision${n === 1 ? "" : "s"}`;
+    const missing = payload.prompts.reduce((sum,p) => sum + (p.status === "add" ? 0 : p.missingRevisions || 0), 0);
+    const onlyHistory = missing > 0 && !counts("change") && !counts("add") && !counts("trash");
+    const summary = [`${counts("change")} changed`, `${counts("add")} restored`, `${counts("trash")} moved to Trash`, `${counts("unchanged")} unchanged`];
+    if (missing) summary.push(`${revisions(missing)} to recover`);
+    $("#backupReviewSummary").textContent = onlyHistory ? `${revisions(missing)} to recover · Current prompts unchanged` : summary.join(" · ");
+    const labels = { add: "Restore", change: "Change", trash: "Move to Trash", history: "" };
+    $("#backupReviewPrompts").innerHTML = payload.prompts.filter(p => p.status !== "unchanged" || p.skippedShortcut).map(p => {
+      const label = [labels[p.status], p.missingRevisions && "+" + revisions(p.missingRevisions),
+        p.skippedShortcut && "Skip " + p.skippedShortcut, p.keptShortcut && "Keep " + p.keptShortcut].filter(Boolean).join(" · ");
+      return `<div><span>${escapeHtml(p.title)}</span><small>${escapeHtml(label)}</small></div>`;
+    }).join("") || '<p class="muted">All prompt content and revisions already match this backup.</p>';
+    $("#backupRestoreSafety").textContent = payload.recovering ? "The damaged database will be preserved before recovery."
+      : onlyHistory ? "Only missing revisions will be added. Your current prompts will stay as they are."
+      : "Your current library will be backed up first." + (missing ? " Choose “Restore history only” to add revisions without replacing text or moving items to Trash." : "");
+    if (payload.prompts.some(p => p.skippedShortcut)) {
+      $("#backupRestoreSafety").textContent += " Duplicate shortcuts will be skipped. Choose a new shortcut in Edit.";
+    }
+    $("#restoreHistoryBtn").hidden = !missing || onlyHistory;
+    $("#restoreBackupBtn span").textContent = onlyHistory ? "Restore history" : "Restore backup";
+    state.backupReview.onlyHistory = onlyHistory;
     $("#restoreBackupBtn").disabled = !payload.recovering && payload.prompts.every(prompt => prompt.status === "unchanged");
   } catch (error) { $("#backupsStatus").textContent = error.message; }
 }
 
-async function restoreBackup() {
+async function restoreBackup(historyOnly = false) {
   if (state.backupBusy || !state.backupReview || $("#restoreBackupBtn").disabled) return;
-  state.backupBusy = true; $("#restoreBackupBtn").disabled = true;
-  $("#backupsStatus").textContent = "Restoring backup";
+  historyOnly ||= state.backupReview.onlyHistory;
+  state.backupBusy = true; $("#restoreBackupBtn").disabled = $("#restoreHistoryBtn").disabled = true;
+  $("#backupsStatus").textContent = historyOnly ? "Restoring history" : "Restoring backup";
   try {
-    const response = await fetch(`/api/backups/${encodeURIComponent(state.backupReview.backup.id)}/restore`, { method: "POST", headers: requestHeaders({ "If-Match": state.backupReview.libraryRevision }), body: "{}" });
+    const response = await fetch(`/api/backups/${encodeURIComponent(state.backupReview.backup.id)}/restore`, { method: "POST", headers: requestHeaders({ "If-Match": state.backupReview.libraryRevision }), body: JSON.stringify({ historyOnly }) });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "Restore failed. Your library has not been replaced.");
     state.savedRevision = state.saveRevision; state.saveBlocked = false;
     localStorage.removeItem(DRAFT_KEY);
     await loadStore();
     $("#backupsDialog").close();
-    showToast("Backup restored. Your previous library is recoverable in Backups.");
+    showToast(historyOnly ? "Missing revisions restored." : "Backup restored. Your previous library is recoverable in Backups.");
   } catch (error) { $("#backupsStatus").textContent = error.message; }
-  finally { state.backupBusy = false; $("#restoreBackupBtn").disabled = false; }
+  finally { state.backupBusy = false; $("#restoreBackupBtn").disabled = $("#restoreHistoryBtn").disabled = false; }
 }
 
 function scheduleSave() {
@@ -1020,6 +1157,7 @@ async function saveStore() {
       state.saveRevision += 1;
       persistDraft();
       render();
+      explainCollisions(merged.collisions);
       return;
     }
     const payload = await response.json();
@@ -1054,7 +1192,7 @@ async function saveStore() {
       localStorage.removeItem(DRAFT_KEY);
       if (!state.recoveryDraft) els.recoveryBanner.hidden = true;
       setSaveState("All changes saved");
-      if (closeAfterCapture) document.dispatchEvent(new Event("promptKeeperCaptureClose"));
+      if (captured && captureAction === "save") closeCaptureWindow();
     } else {
       persistDraft();
     }
@@ -1075,15 +1213,12 @@ async function loadStore() {
   const [response, suggestions] = await Promise.all([fetch("/api/state"), LAUNCHER_MODE ? [] : loadSuggestions()]);
   if (!response.ok) throw new Error("Unable to load prompt store.");
   const payload = await response.json();
-  state.prompts = payload.store.prompts;
-  state.basePrompts = state.prompts.slice();
-  state.serverRevision = payload.revision;
+  acceptLibrary(payload);
   state.loaded = true;
   els.newPromptBtn.disabled = false;
   $("#quickLaunchBtn").disabled = false;
   $("#launcherSearch").disabled = false;
   state.suggestions = suggestions;
-  setWorkspaceMeta(payload.meta);
   if (state.meta.backupWarning) showToast(state.meta.backupWarning);
   state.cwd = localStorage.getItem("promptKeeper.cwd") || state.meta.defaultCwd || "";
   state.sort = localStorage.getItem("promptKeeper.sort") || "smart";
@@ -1531,6 +1666,7 @@ function renderDetail() {
   els.contentInput.spellcheck = !command;
   els.improvePromptBtn.hidden = command;
   els.useTitle.textContent = prompt.title;
+  renderAgentVisibility();
   els.useMeta.innerHTML = `<span class="collection-label"><span class="collection-dot" data-color="${collectionColor(prompt.collection)}"></span>${escapeHtml(cleanCollection(prompt.collection))}</span>`;
   renderAuditDates(prompt);
   els.useTags.innerHTML = prompt.tags.map((tag) => `<span class="chip">${escapeHtml(tag)}</span>`).join("");
@@ -1605,19 +1741,45 @@ function render() {
   hydrateIcons();
 }
 
+function agentVisibility(prompt) {
+  if (prompt?.kind === "private") return "Encrypted and hidden from MCP agents";
+  if (prompt?.deletedAt) return "Hidden from MCP agents";
+  const access = state.agentAccess;
+  if (!access) return "Agent access unavailable";
+  if (access.mode === "off") return "MCP access off";
+  const visible = access.mode === "selected" ? access.ids.includes(prompt?.id) : !isCommand(prompt);
+  return visible ? "Visible to MCP agents" : "Hidden from MCP agents";
+}
+
+function renderAgentVisibility() {
+  const prompt = selectedPrompt();
+  $("#itemAgentLabel").textContent = agentVisibility(prompt);
+  const capture = agentVisibility({ kind: $("#captureType").value });
+  $("#captureVisibility").textContent = capture === "Visible to MCP agents" ? capture + " after saving" : capture;
+  const launched = state.prompts.find(p => p.id === state.launcherId);
+  if (launched) $("#launcherPromptCollection").textContent = launched.collection + " · " + agentVisibility(launched);
+}
+
 function configureCapture() {
+  renderAgentVisibility();
   const command = $("#captureType").value === "command";
-  $("#captureHeading").textContent = command ? "New terminal command" : "New prompt";
+  const privatePrompt = $("#captureType").value === "private";
+  $("#captureHeading").textContent = privatePrompt ? "New private prompt" : command ? "New terminal command" : "New prompt";
   $("#captureLabel").textContent = command ? "Command" : "Prompt";
-  $("#captureSave").textContent = command ? "Save command" : "Create prompt";
+  $("#captureSave").textContent = privatePrompt ? "Continue to Private" : command ? "Save command" : "Create prompt";
+  $('#captureForm [data-lucide="plus"]').toggleAttribute("hidden", privatePrompt);
+  $('#captureForm [data-lucide="lock-keyhole"]').toggleAttribute("hidden", !privatePrompt);
   els.captureTitle.placeholder = command ? "e.g. List running containers" : "e.g. Research a company";
-  els.captureContent.placeholder = command ? "Paste a terminal command" : "Write a prompt with {{inputs}} when needed";
-  els.captureContent.spellcheck = !command;
+  els.captureContent.placeholder = privatePrompt ? "Write or paste a private prompt" : command ? "Paste a terminal command" : "Write a prompt with {{inputs}} when needed";
+  els.captureTitle.spellcheck = !privatePrompt && !captured;
+  els.captureContent.spellcheck = !privatePrompt && !captured && !command;
   els.captureContent.classList.toggle("terminal-text", command);
 }
-$("#captureType").addEventListener("change", configureCapture);
 const captured = new URLSearchParams(location.search).has("capture");
-let closeAfterCapture = false, openingSimilar = false;
+let captureAction = "";
+function closeCaptureWindow() {
+  document.dispatchEvent(new Event("promptKeeperCaptureClose"));
+}
 function reviewSelection() {
   document.addEventListener("promptKeeperCapture", event => {
     const text = event.detail;
@@ -1635,6 +1797,7 @@ function reviewSelection() {
 }
 
 function similarPrompt() {
+  if ($("#captureType").value === "private") return;
   const command = $("#captureType").value === "command";
   const normalize = s => command ? s.trim() : s.toLowerCase().trim().replace(/\s+/gu, " ");
   const text = normalize(els.captureContent.value);
@@ -1656,30 +1819,35 @@ function similarPrompt() {
   return match;
 }
 function showSimilar() {
+  clearTimeout(similarityTimer);
+  configureCapture();
   const match = similarPrompt();
   $("#similarNotice").hidden = !match;
   if (match) {
     $("#similarText").textContent = (match.exact ? "Already saved as “" : "Similar to “") + match.p.title + "”";
     $("#openSimilar").dataset.id = match.p.id;
     $("#captureSave").textContent = "Save another copy";
-  } else configureCapture();
+  } else {
+    $("#similarText").textContent = "";
+    delete $("#openSimilar").dataset.id;
+  }
 }
 let similarityTimer;
 els.captureContent.addEventListener("input", () => {
   $("#similarNotice").hidden = true;
   clearTimeout(similarityTimer);
-  similarityTimer = setTimeout(showSimilar, 180);
+  if ($("#captureType").value !== "private") similarityTimer = setTimeout(showSimilar, 180);
 });
 $("#captureType").addEventListener("change", showSimilar);
 $("#openSimilar").addEventListener("click", () => {
-  openingSimilar = true;
+  captureAction = "open";
   els.captureDialog.close();
   openLibraryItem($("#openSimilar").dataset.id);
 });
 function createPrompt() {
   if (!state.loaded) return;
   if (!els.captureTitle.value && !els.captureContent.value) $("#captureType").value = state.view === "commands" && state.mode === "library" ? "command" : "prompt";
-  configureCapture();
+  captureAction = "";
   showSimilar();
   els.captureDialog.showModal();
   els.captureTitle.focus();
@@ -1688,12 +1856,18 @@ function capturePrompt(event) {
   event.preventDefault();
   const title = els.captureTitle.value.trim();
   const command = $("#captureType").value === "command";
-  const content = command ? els.captureContent.value : els.captureContent.value.trim();
+  const privatePrompt = $("#captureType").value === "private";
+  const content = command || privatePrompt ? els.captureContent.value : els.captureContent.value.trim();
   if (!title || !content.trim()) { showToast(command ? "Add a name and command first." : "Add a title and prompt first."); return; }
   if ($("#similarNotice").hidden && similarPrompt()) { showSimilar(); return; }
+  captureAction = privatePrompt ? "private" : "save";
   els.captureDialog.close();
-  closeAfterCapture = captured;
   els.captureForm.reset();
+  if (privatePrompt) {
+    if (captured) $("#vaultDialog").addEventListener("close", closeCaptureWindow, { once: true });
+    vault.capture({ title, content }, { closeOnFinish: captured });
+    return;
+  }
   addLibraryItem(title, content, command);
 }
 
@@ -1880,18 +2054,21 @@ async function copyPromptById(id) {
   showMobileDetail();
   els.useView.scrollIntoView({ behavior: "smooth", block: "start" });
   if (itemVariables(prompt).length) els.variableFields.querySelector("[data-var]")?.focus();
-  else if (prompt.content.trim() && await copyText(prompt.content, isCommand(prompt) ? "Command" : "Prompt")) markPromptUsed(id);
+  else if (prompt.content.trim() && await checkCurrent(prompt) && await copyText(prompt.content, isCommand(prompt) ? "Command" : "Prompt")) markPromptUsed(id);
 }
 
 function downloadStore(prompts = state.prompts) {
   return downloadJson({ version: 2, prompts }, "prompt-keeper");
 }
 
-async function downloadJson(data, prefix) {
-  const text = JSON.stringify(data, null, 2);
+function downloadJson(data, prefix) {
+  return downloadFile(JSON.stringify(data, null, 2), prefix, "json");
+}
+
+async function downloadFile(text, prefix, extension) {
   const date = new Date();
   const localDate = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
-  const filename = `${prefix}-${localDate}.json`;
+  const filename = `${prefix}-${localDate}.${extension}`;
   if (window.webkit?.messageHandlers?.promptKeeper) {
     return new Promise(resolve => {
       const requestId = crypto.randomUUID();
@@ -1905,7 +2082,7 @@ async function downloadJson(data, prefix) {
     });
   }
   const blob = new Blob([text], {
-    type: "application/json",
+    type: extension === "json" ? "application/json" : "application/octet-stream",
   });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
@@ -1915,14 +2092,82 @@ async function downloadJson(data, prefix) {
   return "saved";
 }
 
+const JSON_IMPORT_LIMIT = 5_000_000;
+const exportDialog = $("#largeExportDialog"), exportForm = $("#largeExportForm");
+let largeExport = null;
+
 async function exportStore() {
-  const status = await downloadStore();
+  const text = JSON.stringify({ version: 2, prompts: state.prompts }, null, 2);
+  const size = new Blob([text]).size;
+  if (size > JSON_IMPORT_LIMIT) {
+    largeExport = { text, revision: state.serverRevision };
+    const fileSize = size < 5_050_000 ? `${size.toLocaleString()} bytes` : `${(size / 1_000_000).toFixed(1)} MB`;
+    $("#largeExportSize").textContent = `This export (${fileSize}) exceeds the 5 MB JSON import limit. An encrypted backup lets you restore all regular prompts and their history.`;
+    $("#largeExportStatus").hidden = true;
+    exportDialog.showModal();
+    $("#exportPassword").focus();
+    return;
+  }
+  const status = await downloadFile(text, "prompt-keeper", "json");
   if (status === "saved") showToast("Library exported");
   else if (status === "failed") showToast("Export failed. Your library is unchanged.");
 }
 
+function maskExportPasswords(show) {
+  $("#exportPassword").type = $("#exportConfirm").type = show ? "text" : "password";
+}
+$("#exportShowPassword").onchange = event => maskExportPasswords(event.target.checked);
+$("#largeExportClose").onclick = () => exportDialog.close();
+exportDialog.addEventListener("close", () => {
+  largeExport = null;
+  exportForm.reset();
+  maskExportPasswords(false);
+  for (const control of exportForm.elements) control.disabled = false;
+});
+exportForm.onsubmit = event => { event.preventDefault(); void saveLargeExport(true); };
+$("#exportRaw").onclick = () => saveLargeExport(false);
+async function saveLargeExport(encrypted) {
+  const item = largeExport;
+  const status = $("#largeExportStatus");
+  const password = $("#exportPassword").value;
+  status.hidden = false;
+  if (encrypted && password !== $("#exportConfirm").value) {
+    status.textContent = "Passwords don’t match.";
+    $("#exportConfirm").focus();
+    return;
+  }
+  if (encrypted && (state.saveInFlight || state.saveRevision !== state.savedRevision)) {
+    status.textContent = "Finish saving your changes before making an encrypted backup.";
+    return;
+  }
+  for (const control of exportForm.elements) control.disabled = control.id !== "largeExportClose";
+  status.textContent = encrypted ? "Encrypting your backup…" : "Preparing JSON…";
+  try {
+    let text = item.text;
+    if (encrypted) {
+      const response = await fetch("/api/portable", { method:"POST", headers:requestHeaders(),
+        body:JSON.stringify({ action:"export", password, revision:item.revision }) });
+      const result = await response.json();
+      if (!response.ok || typeof result.archive !== "string") throw new Error(result.error || "Couldn't create this backup.");
+      if (largeExport !== item || !exportDialog.open) return;
+      text = result.archive;
+    }
+    const saved = await downloadFile(text, "prompt-keeper", encrypted ? "pkbackup" : "json");
+    if (largeExport !== item) return;
+    if (saved === "failed") throw new Error("Couldn’t save the file. Check the destination and retry.");
+    if (saved === "cancelled") { status.hidden = true; return; }
+    exportDialog.close();
+    els.settingsDialog.close();
+    showToast(encrypted ? "Encrypted backup exported" : "Library exported as JSON");
+  } catch (error) {
+    if (largeExport === item) status.textContent = error.message;
+  } finally {
+    if (largeExport === item) for (const control of exportForm.elements) control.disabled = false;
+  }
+}
+
 async function importStore(file) {
-  if (file.size > 5_000_000) { showToast("Choose a JSON file smaller than 5 MB."); return; }
+  if (file.size > JSON_IMPORT_LIMIT) { showToast("JSON import supports up to 5 MB. For a larger library, use an encrypted backup."); return; }
   const text = await file.text();
   let parsed;
   try {
@@ -2232,7 +2477,7 @@ async function runSelectedTool() {
   const tool = state.runTool;
   const cwd = state.cwd;
   if (!await confirmAction(`Run with ${tool === "codex-exec" ? "Codex" : "Claude"}?`, `This sends your prompt to your local CLI account and may use paid provider credits. The CLI will run in:\n${cwd || state.meta.defaultCwd}`, "Run prompt")) return;
-  if (state.running) return;
+  if (!await checkCurrent(prompt) || state.running || body !== renderedPrompt()) return;
   state.running = true;
   state.runResults.set(prompt.id, "Running...");
   els.runBtn.disabled = true;
@@ -2294,9 +2539,7 @@ $("#mobileFiltersBtn").addEventListener("click", (event) => {
 els.emptyNewBtn.addEventListener("click", createPrompt);
 els.settingsBtn.addEventListener("click", () => {
   $("#quitDesktop").hidden = !state.meta.canQuit;
-  fetch("/api/agent-access").then(r => r.ok ? r.json() : null).then(access => {
-    if (access) $("#agentSummary").textContent = { off:"MCP is off", regular:"All regular prompts", selected:access.ids.length + " selected" }[access.mode];
-  }).catch(() => {});
+  void preferences.refresh();
   els.settingsLibraryCount.textContent = `${state.prompts.length} items, including Trash. Set up encrypted folder backups here.`;
   els.settingsTools.textContent = [state.meta.tools?.codexExec ? "Codex available" : "Codex not found", state.meta.tools?.claudePrint ? "Claude available" : "Claude not found"].join(" / ");
   els.settingsDialog.showModal();
@@ -2328,7 +2571,7 @@ $("#copyOpenChat").addEventListener("click", async () => {
     $("#chatDialog").close(); els.settingsDialog.close(); readyToUse(); return;
   }
   const prompt = selectedPrompt(), provider = $("#chatProvider").value, url = chatSites[provider];
-  if (!prompt || !url || isCommand(prompt)) return;
+  if (!prompt || !url || isCommand(prompt) || !await checkCurrent(prompt) || provider !== $("#chatProvider").value || !readyToUse()) return;
   const copied = await copyText(renderedPrompt(), "Prompt");
   if (!copied) { $("#chatHandoffStatus").textContent = "Clipboard unavailable. Select the prompt preview and copy it."; return; }
   markPromptUsed(prompt.id);
@@ -2386,7 +2629,7 @@ $("#launcherSearch").addEventListener("keydown", event => {
   if (event.isComposing || !["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
   const options = $("#launcherResults").children;
   const current = options[state.launcherIndex];
-  if (!current) return;
+  if (!current && event.key !== "ArrowDown") return;
   event.preventDefault();
   if (event.key === "Enter") {
     selectLauncherPrompt(current.dataset.launcherId);
@@ -2396,7 +2639,7 @@ $("#launcherSearch").addEventListener("keydown", event => {
   const next = options[state.launcherIndex + step];
   if (!next) return;
   state.launcherIndex += step;
-  current.setAttribute("aria-selected", "false");
+  current?.setAttribute("aria-selected", "false");
   next.setAttribute("aria-selected", "true");
   event.currentTarget.setAttribute("aria-activedescendant", next.id);
   next.scrollIntoView({ block: "nearest" });
@@ -2406,11 +2649,12 @@ $("#launcherBackBtn").addEventListener("click", () => { state.launcherId = ""; $
 $("#launcherVariables").addEventListener("input", event => { if (event.target.dataset.launcherVar) { state.launcherValues[event.target.dataset.launcherVar] = event.target.value; updateLauncherPreview(); } });
 $("#launcherCopyBtn").addEventListener("click", copyLauncherPrompt);
 $("#launcherInsertBtn").addEventListener("click", insertLauncherPrompt);
-if (LAUNCHER_MODE && new URLSearchParams(location.search).has("insert")) {
+if (INSERT_MODE) {
   document.addEventListener("promptKeeperInsertReady", () => {
     $("#launcherInsertBtn").hidden = false;
     $("#launcherCopyBtn").classList.remove("primary");
     $("#launcherLibraryBtn").hidden = true;
+    updateLauncherPreview();
   }, { once: true });
   document.dispatchEvent(new Event("promptKeeperCheckInsert"));
 }
@@ -2418,19 +2662,25 @@ $("#launcherDialog").addEventListener("cancel", event => { if (LAUNCHER_MODE) { 
 $("#launcherDialog").addEventListener("keydown", event => {
   if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
     event.preventDefault();
-    if ($("#launcherInsertBtn").hidden) void copyLauncherPrompt();
-    else void insertLauncherPrompt();
+    // A slow extension handshake must never turn Insert into a clipboard write.
+    if (INSERT_MODE) void insertLauncherPrompt();
+    else void copyLauncherPrompt();
   }
 });
 window.addEventListener("promptKeeperLauncherShown", () => {
   if (!state.loaded) return;
   if (!$("#launcherDialog").open) openLauncher();
-  else { $("#launcherBackBtn").click(); void refreshLauncher(); }
+  else { $("#launcherBackBtn").click(); void refreshLibrary("launcher"); }
 });
-window.addEventListener("focus", () => { if ($("#launcherDialog").open) { if (!state.launcherId) $("#launcherSearch").focus(); void refreshLauncher(); } });
+window.addEventListener("focus", () => {
+  if ($("#launcherDialog").open) {
+    if (!state.launcherId) $("#launcherSearch").focus();
+    void refreshLibrary("launcher");
+  } else if (idleLibrary()) void refreshLibrary("idle");
+});
 window.addEventListener("promptKeeperLibraryShown", async event => {
   if (state.saveRevision !== state.savedRevision || state.saveInFlight || $("dialog[open]")) return;
-  if (!await refreshLauncher({ force: true }) || $("dialog[open]")) return;
+  if (!await refreshLibrary("handoff") || $("dialog[open]")) return;
   const id = event.detail?.promptId;
   if (!openLibraryItem(id)) render();
 });
@@ -2440,7 +2690,8 @@ $("#refreshBackupsBtn").addEventListener("click", () => void openBackups());
 $("#backupReviewBackBtn").addEventListener("click", () => { if (!state.backupBusy) void openBackups(); });
 $("#backupsDialog").addEventListener("cancel", event => { if (state.backupBusy) event.preventDefault(); });
 $("#backupsList").addEventListener("click", event => { const button = event.target.closest("[data-review-backup]"); if (button) void reviewBackup(button.dataset.reviewBackup); });
-$("#restoreBackupBtn").addEventListener("click", restoreBackup);
+$("#restoreBackupBtn").addEventListener("click", () => restoreBackup());
+$("#restoreHistoryBtn").addEventListener("click", () => restoreBackup(true));
 $("#backupNowBtn").addEventListener("click", async () => {
   if (state.backupBusy) return;
   if (state.saveRevision !== state.savedRevision || state.saveInFlight) { $("#backupsStatus").textContent = "Finish saving your changes before backing up."; return; }
@@ -2481,7 +2732,8 @@ els.recoverDraftBtn.addEventListener("click", async () => {
     resetFilters();
     scheduleSave();
     if (draft.key && draft.key !== DRAFT_KEY) localStorage.removeItem(draft.key);
-    showToast(copies.length ? "Both versions kept. Recovered copies added." : "Draft restored");
+    if (merged.collisions.length) explainCollisions(merged.collisions);
+    else showToast(copies.length ? "Both versions kept. Recovered copies added." : "Draft restored");
   } catch (error) { showToast(error.message); }
 });
 els.reloadStoreBtn.addEventListener("click", async () => {
@@ -2501,8 +2753,17 @@ els.captureForm.addEventListener("submit", capturePrompt);
 els.captureCancelBtn.addEventListener("click", () => els.captureDialog.close());
 els.captureDialog.addEventListener("close", () => {
   clearTimeout(similarityTimer);
-  if (captured && !closeAfterCapture && !openingSimilar) document.dispatchEvent(new Event("promptKeeperCaptureClose"));
+  if (captured || $("#captureType").value === "private") els.captureForm.reset();
+  if (captured && !captureAction) closeCaptureWindow();
 });
+function dismissPrivateCapture() {
+  if (els.captureDialog.open && $("#captureType").value === "private") {
+    els.captureDialog.close();
+    els.captureForm.reset();
+  }
+}
+window.addEventListener("pagehide", dismissPrivateCapture);
+window.addEventListener("promptKeeperLockPrivate", dismissPrivateCapture);
 
 els.retrySaveBtn.addEventListener("click", () => state.loaded ? void saveStore() : void loadStore().catch(showLoadError));
 els.resetFiltersBtn.addEventListener("click", () => resetFilters({ view: state.view }));
@@ -2711,18 +2972,19 @@ els.clearVarsBtn.addEventListener("click", () => {
 els.copyPromptBtn.addEventListener("click", async () => {
   if (!readyToUse()) return;
   const prompt = selectedPrompt();
+  if (!await checkCurrent(prompt) || !readyToUse()) return;
   const copied = await copyText(renderedPrompt(), isCommand(prompt) ? "Command" : "Prompt");
   if (copied && prompt) { markPromptUsed(prompt.id); showCopyFeedback(prompt.id); }
 });
 els.copyCodexBtn.addEventListener("click", async () => {
   if (!readyToUse()) return;
   const prompt = selectedPrompt();
-  if (await copyText(heredocCommand("codex-exec"), "Codex command") && prompt) markPromptUsed(prompt.id);
+  if (await checkCurrent(prompt) && readyToUse() && await copyText(heredocCommand("codex-exec"), "Codex command")) markPromptUsed(prompt.id);
 });
 els.copyClaudeBtn.addEventListener("click", async () => {
   if (!readyToUse()) return;
   const prompt = selectedPrompt();
-  if (await copyText(heredocCommand("claude-print"), "Claude command") && prompt) markPromptUsed(prompt.id);
+  if (await checkCurrent(prompt) && readyToUse() && await copyText(heredocCommand("claude-print"), "Claude command")) markPromptUsed(prompt.id);
 });
 
 els.codexModeBtn.addEventListener("click", () => {
@@ -2913,9 +3175,13 @@ setupSharedBanks({
     return true;
   },
 });
-setupVault({ copyText, confirmAction, downloadJson });
+const vault = setupVault({ copyText, confirmAction, downloadJson });
 setupPortable({ headers: requestHeaders, review: reviewBackup, native: nativeMessage });
-setupPreferences({ prompts: () => state.prompts, headers: requestHeaders, toast: showToast });
+const preferences = setupPreferences({
+  prompts: () => state.prompts, headers: requestHeaders, toast: showToast,
+  onAccessChange: access => { state.agentAccess = access; renderAgentVisibility(); },
+});
+void preferences.refresh();
 loadStore().then(() => {
   if (LAUNCHER_MODE) openLauncher({ refresh: false });
   else {
