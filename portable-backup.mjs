@@ -71,16 +71,21 @@ export function portableBackups(storage, directory) {
     const current = load();
     return { enabled: !!current, folder: current?.folder, last: current?.last, includeVault: current?.includeVault, warning };
   }
+  function createArchive(current, store) {
+    const data = Buffer.from(JSON.stringify(store));
+    if (data.length > limit) throw bad("Library exceeds the encrypted backup size limit.");
+    const key = randomBytes(32);
+    try {
+      const wrapped = publicEncrypt({ key: current.publicKey, oaepHash: "sha256" }, key);
+      const archive = JSON.stringify({ format, recovery: current.recovery, wrapped: b64(wrapped), box: seal(key, gzipSync(data)) });
+      if (archive.length > 120_000_000) throw bad("The compressed archive is too large to restore.");
+      return archive;
+    } finally { key.fill(0); }
+  }
   function write(current) {
     const now = new Date().toISOString();
     const prefix = "Prompt Keeper " + now.replaceAll(":", "-") + " " + randomUUID().slice(0, 8);
-    const data = Buffer.from(JSON.stringify(storage.read().store));
-    if (data.length > limit) throw bad("Library exceeds the encrypted backup size limit.");
-    const key = randomBytes(32);
-    const wrapped = publicEncrypt({ key: current.publicKey, oaepHash: "sha256" }, key);
-    const archive = JSON.stringify({ format, recovery: current.recovery, wrapped: b64(wrapped), box: seal(key, gzipSync(data)) });
-    key.fill(0);
-    if (archive.length > 120_000_000) throw bad("The compressed archive is too large to restore.");
+    const archive = createArchive(current, storage.read().store);
     atomicWrite(path.join(current.folder, prefix + ".pkbackup"), archive);
     if (current.includeVault) {
       const { vault } = readVault(path.join(directory, "private.sqlite"));
@@ -100,6 +105,12 @@ export function portableBackups(storage, directory) {
     if (busy) throw bad("Wait for the current backup to finish.");
     busy = true;
     try {
+      if (input.action === "export") {
+        const keys = await setupKeys(input.password);
+        const record = storage.read();
+        if (input.revision !== record.revision) throw bad("The library changed. Close this window and export again.");
+        return { archive: createArchive(keys, record.store) };
+      }
       if (input.action === "enable") {
         const folder = input.folder;
         if (typeof folder !== "string" || !path.isAbsolute(folder) || !statSync(folder).isDirectory())

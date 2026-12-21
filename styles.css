@@ -614,6 +614,10 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .preference-form .dialog-heading, .preference-form .dialog-footer { margin: 0; }
 .preference-form .settings-select { width: 100%; }
 .preference-form .dialog-footer { align-items: center; justify-content: space-between; }
+#largeExportForm .dialog-footer { flex-wrap: wrap-reverse; }
+#largeExportForm .dialog-footer .btn { flex: 1 0 auto; }
+#largeExportForm .muted { line-height: 1.55; }
+#largeExportStatus { color: var(--ink); }
 .check-line { display: flex; align-items: center; gap: 9px; font-size: 13px; line-height: 1.5; cursor: pointer; overflow-wrap: anywhere; }
 .check-line input[type=checkbox] { width: 16px; height: 16px; min-height: 0; padding: 0; flex: none; margin: 0; accent-color: var(--blue); }
 #agentItems { margin-top: 10px; max-height: min(32dvh, 300px); overflow: auto; overscroll-behavior: contain; }

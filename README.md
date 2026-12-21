@@ -83,7 +83,8 @@ Choose **Terminal commands → New command** to save a command. Use **Copy comma
 - Discover searches a bundled curated template catalog, not the live internet. It shows which templates are already saved and avoids duplicates.
 - Tools & integrations contains command copying and local Codex/Claude execution. Run is disabled when a CLI is missing, requires confirmation, and uses the CLI's existing authentication. Provider usage may apply. Runs are serialized and limited to 10 minutes and 1 MB of output.
 - Moving a prompt to Trash offers Undo. History is kept; there is no permanent-delete action.
-- Workspace settings contains Backups and JSON import/export. Import validates the file, previews the count, deduplicates, and adds prompts without replacing the library. Export includes Trash and history. JSON import limit: 5 MB; individual mutation request limit: 8 MB. Accumulated history is no longer limited to 8 MB. For large libraries, use Backups for recovery rather than re-importing a JSON export larger than the import limit.
+- **Workspace settings → Import** validates JSON up to 5 MB, previews the count, skips duplicates and adds items without replacing the library. Individual library saves are limited to 8 MB. History can grow beyond that limit.
+- **Export** includes regular items, Trash and history. Above the 5 MB JSON import limit, choose **Save encrypted backup** for a one-time .pkbackup file. Set a password and keep it safe. This leaves your daily backup settings alone. Restore it under **Backups → Encrypted folder backups → Open an encrypted backup**. **Export plain JSON** is available for other tools, but the file is unencrypted and too large to import here.
 
 Shortcuts: Cmd/Ctrl+K for Quick launcher, Cmd/Ctrl+N for capture, Cmd/Ctrl+S to save, Cmd/Ctrl+Enter to copy from Use or the launcher, Escape to close the launcher or exit Focus. Launcher results also support Up/Down and Enter.
 

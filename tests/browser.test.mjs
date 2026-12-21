@@ -1323,3 +1323,65 @@ test("legacy shortcut duplicates require an explicit launcher choice", async t =
   await page.press("#launcherSearch","ArrowDown"); await page.press("#launcherSearch","Enter");
   assert.equal(await page.isVisible("#launcherPromptView"),true);
 });
+
+test("JSON import allows files through 5 MB and rejects the next byte", async t => {
+  const {page, server} = await setup(t);
+  const contents = JSON.stringify([{title:"Boundary", content:"Text"}]);
+  for (const size of [4_999_999, 5_000_000, 5_000_001]) {
+    await page.setInputFiles("#importFile", {name:"size.json",mimeType:"application/json",buffer:Buffer.from(contents.padEnd(size))});
+    if (size <= 5_000_000) await page.click("#confirmCancelBtn");
+    else await textIncludes(page, "#toastMessage", "up to 5 MB");
+  }
+  assert.equal((await server.state()).store.prompts.length,2);
+});
+
+test("a large UTF-8 library exports a restorable one-time archive or explicit raw JSON", async t => {
+  const versions = Array.from({length:30},(_,i)=>({
+    id:"archive-"+i, title:"Older version", label:"Version "+i, content:i+"é".repeat(90_000),
+    createdAt:"2025-01-02T00:00:00.000Z", updatedAt:"2025-01-01T00:00:00.000Z"
+  }));
+  const {page,context,server} = await setup(t,{prompts:[{...fixtures[0],versions},fixtures[1]]});
+  const original = await server.state();
+  const json = JSON.stringify(original.store,null,2);
+  assert.ok(json.length < 5_000_000 && Buffer.byteLength(json) > 5_000_000);
+  await page.click("#settingsBtn"); await page.click("#exportBtn");
+  await textIncludes(page,"#largeExportSize","5 MB");
+  await page.screenshot({path:path.join(evidence,"large-export.png")});
+  await page.setViewportSize({width:320,height:720});
+  assert.ok(await page.locator("#largeExportDialog").evaluate(el=>el.scrollWidth <= el.clientWidth+1));
+  await page.screenshot({path:path.join(evidence,"large-export-mobile.png")});
+  const password = "test archive passphrase";
+  await page.fill("#exportPassword",password); await page.fill("#exportConfirm","different");
+  await page.click("#exportEncrypted"); await textIncludes(page,"#largeExportStatus","don’t match");
+  await page.check("#exportShowPassword");
+  assert.equal(await page.getAttribute("#exportConfirm","type"),"text");
+  await page.keyboard.press("Escape");
+  await page.locator("#largeExportDialog").waitFor({state:"hidden"});
+  await page.click("#exportBtn"); await page.locator("#largeExportDialog").waitFor();
+  assert.equal(await page.inputValue("#exportPassword"),"");
+  assert.equal(await page.getAttribute("#exportPassword","type"),"password");
+  await page.fill("#exportPassword",password); await page.fill("#exportConfirm",password);
+  const download = page.waitForEvent("download",{timeout:30000});
+  await page.click("#exportEncrypted");
+  const file = await download;
+  assert.match(file.suggestedFilename(),/\.pkbackup$/);
+  assert.equal((await (await fetch(server.base+"/api/portable")).json()).enabled,false);
+  assert.equal((await server.state()).revision,original.revision);
+
+  const receiver = await startTestServer({freshLibrary:true});
+  t.after(()=>receiver.stop());
+  const to = await context.newPage();
+  await to.goto(await receiver.browserUrl()); await to.waitForSelector(".prompt-card");
+  await to.click("#settingsBtn"); await to.click("#openBackupsBtn");
+  await to.click("#portablePanel > summary"); await to.click("#portableRestore > summary");
+  await to.setInputFiles("#portableFile",{name:file.suggestedFilename(),mimeType:"application/octet-stream",buffer:await readFile(await file.path())});
+  await to.fill("#portableSecret",password); await to.click("#portableReview button");
+  await to.locator("#restoreBackupBtn").waitFor({timeout:25000}); await to.click("#restoreBackupBtn");
+  await to.locator("#backupsDialog").waitFor({state:"hidden",timeout:25000});
+  const restored = (await receiver.state()).store.prompts.filter(p=>!p.deletedAt);
+  assert.deepEqual(restored, original.store.prompts);
+  await to.close();
+  await page.click("#settingsBtn"); await page.click("#exportBtn");
+  const raw = page.waitForEvent("download"); await page.click("#exportRaw");
+  assert.equal(await readFile(await (await raw).path(),"utf8"),json);
+});

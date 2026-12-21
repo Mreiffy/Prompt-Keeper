@@ -1997,11 +1997,14 @@ function downloadStore(prompts = state.prompts) {
   return downloadJson({ version: 2, prompts }, "prompt-keeper");
 }
 
-async function downloadJson(data, prefix) {
-  const text = JSON.stringify(data, null, 2);
+function downloadJson(data, prefix) {
+  return downloadFile(JSON.stringify(data, null, 2), prefix, "json");
+}
+
+async function downloadFile(text, prefix, extension) {
   const date = new Date();
   const localDate = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
-  const filename = `${prefix}-${localDate}.json`;
+  const filename = `${prefix}-${localDate}.${extension}`;
   if (window.webkit?.messageHandlers?.promptKeeper) {
     return new Promise(resolve => {
       const requestId = crypto.randomUUID();
@@ -2015,7 +2018,7 @@ async function downloadJson(data, prefix) {
     });
   }
   const blob = new Blob([text], {
-    type: "application/json",
+    type: extension === "json" ? "application/json" : "application/octet-stream",
   });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
@@ -2025,14 +2028,82 @@ async function downloadJson(data, prefix) {
   return "saved";
 }
 
+const JSON_IMPORT_LIMIT = 5_000_000;
+const exportDialog = $("#largeExportDialog"), exportForm = $("#largeExportForm");
+let largeExport = null;
+
 async function exportStore() {
-  const status = await downloadStore();
+  const text = JSON.stringify({ version: 2, prompts: state.prompts }, null, 2);
+  const size = new Blob([text]).size;
+  if (size > JSON_IMPORT_LIMIT) {
+    largeExport = { text, revision: state.serverRevision };
+    const fileSize = size < 5_050_000 ? `${size.toLocaleString()} bytes` : `${(size / 1_000_000).toFixed(1)} MB`;
+    $("#largeExportSize").textContent = `This export (${fileSize}) exceeds the 5 MB JSON import limit. An encrypted backup lets you restore all regular prompts and their history.`;
+    $("#largeExportStatus").hidden = true;
+    exportDialog.showModal();
+    $("#exportPassword").focus();
+    return;
+  }
+  const status = await downloadFile(text, "prompt-keeper", "json");
   if (status === "saved") showToast("Library exported");
   else if (status === "failed") showToast("Export failed. Your library is unchanged.");
 }
 
+function maskExportPasswords(show) {
+  $("#exportPassword").type = $("#exportConfirm").type = show ? "text" : "password";
+}
+$("#exportShowPassword").onchange = event => maskExportPasswords(event.target.checked);
+$("#largeExportClose").onclick = () => exportDialog.close();
+exportDialog.addEventListener("close", () => {
+  largeExport = null;
+  exportForm.reset();
+  maskExportPasswords(false);
+  for (const control of exportForm.elements) control.disabled = false;
+});
+exportForm.onsubmit = event => { event.preventDefault(); void saveLargeExport(true); };
+$("#exportRaw").onclick = () => saveLargeExport(false);
+async function saveLargeExport(encrypted) {
+  const item = largeExport;
+  const status = $("#largeExportStatus");
+  const password = $("#exportPassword").value;
+  status.hidden = false;
+  if (encrypted && password !== $("#exportConfirm").value) {
+    status.textContent = "Passwords don’t match.";
+    $("#exportConfirm").focus();
+    return;
+  }
+  if (encrypted && (state.saveInFlight || state.saveRevision !== state.savedRevision)) {
+    status.textContent = "Finish saving your changes before making an encrypted backup.";
+    return;
+  }
+  for (const control of exportForm.elements) control.disabled = control.id !== "largeExportClose";
+  status.textContent = encrypted ? "Encrypting your backup…" : "Preparing JSON…";
+  try {
+    let text = item.text;
+    if (encrypted) {
+      const response = await fetch("/api/portable", { method:"POST", headers:requestHeaders(),
+        body:JSON.stringify({ action:"export", password, revision:item.revision }) });
+      const result = await response.json();
+      if (!response.ok || typeof result.archive !== "string") throw new Error(result.error || "Couldn't create this backup.");
+      if (largeExport !== item || !exportDialog.open) return;
+      text = result.archive;
+    }
+    const saved = await downloadFile(text, "prompt-keeper", encrypted ? "pkbackup" : "json");
+    if (largeExport !== item) return;
+    if (saved === "failed") throw new Error("Couldn’t save the file. Check the destination and retry.");
+    if (saved === "cancelled") { status.hidden = true; return; }
+    exportDialog.close();
+    els.settingsDialog.close();
+    showToast(encrypted ? "Encrypted backup exported" : "Library exported as JSON");
+  } catch (error) {
+    if (largeExport === item) status.textContent = error.message;
+  } finally {
+    if (largeExport === item) for (const control of exportForm.elements) control.disabled = false;
+  }
+}
+
 async function importStore(file) {
-  if (file.size > 5_000_000) { showToast("Choose a JSON file smaller than 5 MB."); return; }
+  if (file.size > JSON_IMPORT_LIMIT) { showToast("JSON import supports up to 5 MB. For a larger library, use an encrypted backup."); return; }
   const text = await file.text();
   let parsed;
   try {

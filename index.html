@@ -192,6 +192,24 @@
     </details>
   </div>
 </details><div class="backup-toolbar"><button id="backupNowBtn" class="btn ghost small"><i data-lucide="archive"></i>Back up regular prompts</button><button id="refreshBackupsBtn" class="icon-btn" title="Refresh backups" aria-label="Refresh backups"><i data-lucide="refresh-cw"></i></button></div><div id="backupsList" class="backup-list"></div></div><section id="backupReviewView" hidden><h3 id="backupReviewTitle"></h3><p id="backupReviewSummary" class="muted"></p><div id="backupReviewPrompts" class="backup-review-prompts"></div><p id="backupRestoreSafety" class="muted">Your current library will be backed up first. Newer prompts will stay in Trash.</p><div class="dialog-footer"><button id="backupReviewBackBtn" class="btn ghost">Back</button><button id="restoreBackupBtn" class="btn primary"><i data-lucide="archive-restore"></i>Restore backup</button></div></section></dialog>
+  <dialog id="largeExportDialog" aria-labelledby="largeExportHeading" aria-describedby="largeExportSize">
+    <form class="preference-form" id="largeExportForm">
+      <div class="dialog-heading">
+        <h2 id="largeExportHeading">Back up your library</h2>
+        <button id="largeExportClose" type="button" class="icon-btn" aria-label="Close"><i data-lucide="x"></i></button>
+      </div>
+      <p id="largeExportSize" class="muted"></p>
+      <label class="field"><span class="field-label">Backup password</span><input id="exportPassword" type="password" required maxlength="512" autocomplete="new-password" /></label>
+      <label class="field"><span class="field-label">Confirm password</span><input id="exportConfirm" type="password" required maxlength="512" autocomplete="new-password" /></label>
+      <label class="check-line"><input type="checkbox" id="exportShowPassword" />Show passwords</label>
+      <p class="muted">You’ll need this password to open the .pkbackup file in Backups. Private prompts have a separate backup.</p>
+      <p id="largeExportStatus" class="muted" role="status" hidden></p>
+      <div class="dialog-footer">
+        <button id="exportRaw" type="button" class="btn ghost">Export plain JSON</button>
+        <button id="exportEncrypted" type="submit" class="btn primary"><i data-lucide="lock"></i>Save encrypted backup</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="chatDialog" aria-labelledby="chatHeading">
     <div class="dialog-heading"><h2 id="chatHeading">Use in chat</h2><button id="chatClose" class="icon-btn" type="button" aria-label="Close chat setup"><i data-lucide="x"></i></button></div>
     <section class="chat-option"><h3>Browser chats</h3>

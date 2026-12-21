@@ -381,13 +381,14 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
                   let filename = body["filename"] as? String, !filename.isEmpty, filename.utf8.count <= 255,
                   filename == (filename as NSString).lastPathComponent, filename != ".", filename != "..",
                   !filename.contains("/"), !filename.contains(":"), !filename.contains("\\"),
-                  (filename as NSString).pathExtension.lowercased() == "json" else {
+                  ["json", "pkbackup"].contains((filename as NSString).pathExtension.lowercased()),
+                  let fileType = UTType(filenameExtension: (filename as NSString).pathExtension.lowercased()) else {
                 exportAcknowledgment(webView, requestID: requestID, status: "failed")
                 return
             }
             let savePanel = NSSavePanel()
             savePanel.nameFieldStringValue = filename
-            savePanel.allowedContentTypes = [.json]
+            savePanel.allowedContentTypes = [fileType]
             savePanel.allowsOtherFileTypes = false
             savePanel.begin { response in
                 guard response == .OK, let url = savePanel.url else {
