@@ -1694,8 +1694,9 @@ test("a large UTF-8 library exports a restorable one-time archive or explicit ra
     id:"archive-"+i, title:"Older version", label:"Version "+i, content:i+"é".repeat(90_000),
     createdAt:"2025-01-02T00:00:00.000Z", updatedAt:"2025-01-01T00:00:00.000Z"
   }));
-  const {page,context,server} = await setup(t,{prompts:[{...fixtures[0],versions},fixtures[1]]});
+  const {page,context,server} = await setup(t,{prompts:[{...fixtures[0],versions,color:"teal"},fixtures[1]]});
   const original = await server.state();
+  assert.deepEqual(original.store.prompts.map(p => p.color), ["teal", undefined]);
   const json = JSON.stringify(original.store,null,2);
   assert.ok(json.length < 5_000_000 && Buffer.byteLength(json) > 5_000_000);
   await page.click("#settingsBtn"); await page.click("#exportBtn");
@@ -1727,7 +1728,10 @@ test("a large UTF-8 library exports a restorable one-time archive or explicit ra
   const to = await context.newPage();
   await to.goto(await receiver.browserUrl()); await to.waitForSelector(".prompt-card");
   await to.click("#settingsBtn"); await to.click("#openBackupsBtn");
-  await to.click("#portablePanel > summary"); await to.click("#portableRestore > summary");
+  await to.click("#portablePanel > summary");
+  // The initial destination check resets both forms, including any file set while disabled.
+  await to.locator("#portableForm").waitFor();
+  await to.click("#portableRestore > summary");
   await to.setInputFiles("#portableFile",{name:file.suggestedFilename(),mimeType:"application/octet-stream",buffer:await readFile(await file.path())});
   await to.fill("#portableSecret",password); await to.click("#portableReview button");
   await to.locator("#restoreBackupBtn").waitFor({timeout:25000}); await to.click("#restoreBackupBtn");
