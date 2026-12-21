@@ -858,7 +858,7 @@ test("terminal commands are saved and copied literally in the library and launch
   assert.equal((await server.state()).store.prompts.find(p=>p.title==="Print literal examples").content, command);
   assert.equal(await page.locator("#variableSection").isHidden(),true);
   assert.equal(await page.locator("#toolsPanel").isHidden(),true);
-  await page.getByRole("button",{name:"Copy command",exact:true}).click();
+  await saveAfter(page, () => page.getByRole("button",{name:"Copy command",exact:true}).click());
   assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),clipboardCommand);
   await page.click("#editToggleBtn"); await page.fill("#collectionInput", "Maintenance");
   await page.click("#useModeBtn"); await saved(page);
@@ -868,7 +868,8 @@ test("terminal commands are saved and copied literally in the library and launch
   await page.reload(); await page.click("#quickLaunchBtn"); await page.fill("#launcherSearch","Print literal examples");
   await page.locator("#launcherResults [role=option]").first().click();
   assert.equal(await page.locator("#launcherVariables input").count(),0);
-  await page.click("#launcherCopyBtn"); assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),clipboardCommand);
+  await saveAfter(page, () => page.click("#launcherCopyBtn"));
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),clipboardCommand);
 });
 
 test("clearing a scoped search and opening a launcher result keep the intended item in view", async t => {
@@ -1218,4 +1219,72 @@ test("folder backup settings create an encrypted archive, preview it and turn of
   await page.click("#portableReview button");
   await page.locator("#backupReviewView").waitFor({ timeout: 12000 });
   assert.equal(await page.isDisabled("#restoreBackupBtn"),true);
+});
+
+test("returning to the library refreshes idle text and checks stale copies without losing filled inputs", async t => {
+  const { page, server } = await setup(t);
+  const change = async content => {
+    const state = await server.state();
+    const prompt = state.store.prompts.find(p => p.id === "one");
+    const result = await fetch(server.base + "/api/state", {
+      method:"PUT", headers:mutationHeaders(state), body:JSON.stringify({changes:[{...prompt, content}]})
+    });
+    assert.equal(result.status, 200);
+  };
+  await page.fill('[data-var="company"]', "Example");
+  await page.fill('[data-var="audience"]', "staff");
+  await change("First revision for {{company}} and [AUDIENCE].");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await textIncludes(page, "#renderedPrompt", "First revision for Example and staff.");
+
+  await page.evaluate(() => navigator.clipboard.writeText("Previous clipboard"));
+  await change("New revision for {{company}} and [AUDIENCE].");
+  await page.click("#copyPromptBtn");
+  await textIncludes(page, "#toastMessage", "Review it");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Previous clipboard");
+  assert.equal((await server.state()).store.prompts.find(p => p.id === "one").useCount, 0);
+  await saveAfter(page, () => page.click("#copyPromptBtn"));
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "New revision for Example and staff.");
+  await page.screenshot({path:path.join(evidence, "current-copy.png")});
+
+  await page.click("#quickLaunchBtn"); await page.click('[data-launcher-id="one"]');
+  await page.fill('[data-launcher-var="company"]', "Company");
+  await page.fill('[data-launcher-var="audience"]', "readers");
+  await change("Final version for {{company}} and [AUDIENCE].");
+  await page.click("#launcherCopyBtn");
+  await textIncludes(page, "#launcherMissing", "Review it");
+  assert.equal(await page.locator("#launcherPreview").innerText(), "Final version for Company and readers.");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "New revision for Example and staff.");
+  await saveAfter(page, () => page.click("#launcherCopyBtn"));
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Final version for Company and readers.");
+});
+
+test("simultaneous copies add both uses and a racing edit keeps its text", async t => {
+  const { page, context, server } = await setup(t);
+  const other = await context.newPage(); await other.goto(server.base);
+  for (const p of [page, other]) await p.click('[data-prompt-id="two"] .card-select');
+  for (const editing of [false, true]) {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const hold = async route => {
+      if (route.request().method() === "PUT") await gate;
+      await route.continue();
+    };
+    await page.route("**/api/state", hold);
+    try {
+      await page.bringToFront();
+      const pending = page.waitForRequest(r => r.method() === "PUT");
+      await page.click("#copyPromptBtn"); await pending;
+      await other.bringToFront();
+      if (editing) {
+        await edit(other);
+        await saveAfter(other, () => other.fill("#contentInput", "An edit during copy."));
+      } else await saveAfter(other, () => other.click("#copyPromptBtn"));
+    } finally { release(); }
+    await saved(page); await page.unroute("**/api/state", hold);
+    const item = (await server.state()).store.prompts.find(p => p.id === "two");
+    assert.equal(item.useCount, editing ? 3 : 2);
+    if (editing) assert.equal(item.content, "An edit during copy.");
+    assert.equal(await page.isVisible("#recoveryBanner"), false);
+  }
 });

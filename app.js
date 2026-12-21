@@ -274,6 +274,18 @@ function persistDraft() {
   }
 }
 
+// A copy changes counters, never the user's text. Rebase those increments even
+// when the other window edited, trashed, or used the same prompt.
+function mergeUsage(base, local, remote) {
+  if (!base || !local || !remote) return null;
+  const withoutUsage = ({ useCount, lastUsedAt, ...fields }) => JSON.stringify(fields);
+  const original = withoutUsage(base);
+  const chosen = withoutUsage(local) === original ? remote : withoutUsage(remote) === original ? local : null;
+  if (!chosen) return null;
+  return { ...chosen, useCount: remote.useCount + Math.max(0, local.useCount - base.useCount),
+    lastUsedAt: local.lastUsedAt > remote.lastUsedAt ? local.lastUsedAt : remote.lastUsedAt };
+}
+
 // Three-way merging keeps independent tab edits; conflicting prompt edits need a decision.
 function mergePrompts(base, local, remote) {
   const before = promptsById(base), ours = promptsById(local), theirs = promptsById(remote);
@@ -282,8 +294,13 @@ function mergePrompts(base, local, remote) {
     const b = before.get(id), l = ours.get(id), r = theirs.get(id);
     const same = (a, c) => a === c || JSON.stringify(a) === JSON.stringify(c);
     if (same(l, b)) { if (r) prompts.push(r); }
-    else if (same(r, b) || same(l, r)) { if (l) prompts.push(l); }
-    else { if (r) prompts.push(r); if (l) conflicts.push(l); }
+    else if (same(r, b)) { if (l) prompts.push(l); }
+    else {
+      const merged = mergeUsage(b, l, r);
+      if (merged) prompts.push(merged);
+      else if (same(l, r)) { if (l) prompts.push(l); }
+      else { if (r) prompts.push(r); if (l) conflicts.push(l); }
+    }
   }
   return { prompts, conflicts };
 }
@@ -794,34 +811,86 @@ function renderLauncherResults() {
   hydrateIcons();
 }
 
+async function libraryChanges(revision) {
+  const response = await fetch("/api/state", { headers: { "If-None-Match": revision } });
+  if (response.status === 304) return null;
+  if (!response.ok) throw new Error("Refresh failed");
+  return response.json();
+}
+
+function acceptLibrary(payload) {
+  state.prompts = payload.store.prompts;
+  state.basePrompts = state.prompts.slice();
+  state.serverRevision = payload.revision;
+  setWorkspaceMeta(payload.meta);
+}
+
+function idleLibrary() {
+  return state.loaded && !LAUNCHER_MODE && !state.editing && !state.running && !$("dialog[open]");
+}
+
 let refreshSequence = 0;
-async function refreshLauncher({ force = false } = {}) {
-  if ((!force && state.launcherId) || state.launcherBusy || state.saveInFlight || state.saveRevision !== state.savedRevision) return false;
+async function refreshLibrary(view) {
+  const launcher = view === "launcher";
+  if ((launcher && state.launcherId) || state.launcherBusy || state.saveInFlight || state.saveRevision !== state.savedRevision) return false;
   const sequence = ++refreshSequence;
   const revision = state.serverRevision;
   const edits = state.saveRevision;
   try {
-    const response = await fetch("/api/state", { headers: { "If-None-Match": revision } });
-    if (response.status !== 304 && !response.ok) throw new Error("Refresh failed");
-    const payload = response.status === 304 ? null : await response.json();
+    const payload = await libraryChanges(revision);
     // A slow refresh must never replace a newer save or an active edit.
     if (sequence !== refreshSequence || revision !== state.serverRevision || edits !== state.saveRevision ||
-        (!force && (state.launcherId || !$("#launcherDialog").open))) return false;
+        (view === "idle" && !idleLibrary()) || (launcher && (state.launcherId || !$("#launcherDialog").open))) return false;
     if (payload) {
-      state.prompts = payload.store.prompts;
-      state.basePrompts = state.prompts.slice();
-      state.serverRevision = payload.revision;
-      setWorkspaceMeta(payload.meta);
-      if (!force) {
-        if (!LAUNCHER_MODE) render();
-        renderLauncherResults();
-      }
+      acceptLibrary(payload);
+      if (view !== "handoff" && !LAUNCHER_MODE) render();
+      if (launcher) renderLauncherResults();
     }
     return true;
   } catch {
     if (sequence === refreshSequence) $("#launcherStatus").textContent = "Could not refresh. Showing the last loaded library.";
     return false;
   }
+}
+
+// Revalidate at the point of use as focus events alone miss side-by-side
+// windows. A changed preview needs a second, deliberate click.
+async function checkCurrent(prompt, launcher = false) {
+  const revision = state.serverRevision;
+  const base = state.basePrompts.find(p => p.id === prompt.id);
+  const dialog = $("dialog[open]");
+  const warn = message => {
+    if (launcher) $("#launcherMissing").textContent = message;
+    else if ($("#chatDialog").open) $("#chatHandoffStatus").textContent = message;
+    else showToast(message);
+    return false;
+  };
+  let payload;
+  try { payload = await libraryChanges(revision); }
+  catch { return warn("Couldn't check the latest version. Reconnect and try again."); }
+  if ($("dialog[open]") !== dialog || (launcher ? state.launcherId : state.selectedId) !== prompt.id) return false;
+  const sameText = (a, b) => a === b || (a && b && !a.deletedAt && !b.deletedAt &&
+    a.content === b.content && a.title === b.title && isCommand(a) === isCommand(b));
+  if (state.serverRevision !== revision) payload = null; // A newer refresh or save won the race.
+  const latest = (payload?.store.prompts ?? state.basePrompts).find(p => p.id === prompt.id);
+  const clean = !state.saveInFlight && state.savedRevision === state.saveRevision && !state.editing;
+  if (payload && clean) {
+    acceptLibrary(payload);
+    if (!LAUNCHER_MODE) render();
+  }
+  const current = state.prompts.find(p => p.id === prompt.id);
+  if (!launcher && state.selectedId !== prompt.id) return warn("This item is no longer in view. Review the current selection.");
+  if (sameText(prompt, current) && (sameText(base, latest) || sameText(prompt, latest))) return true;
+  if (!clean) return warn("This item changed in another window. Finish saving and review it first.");
+  if (launcher) {
+    if (!current || current.deletedAt) {
+      $("#launcherBackBtn").click();
+      $("#launcherStatus").textContent = "This item is no longer available.";
+      return false;
+    }
+    selectLauncherPrompt(current.id, state.launcherValues);
+  }
+  return warn("This item changed in another window. Review it and try again.");
 }
 
 function openLauncher({ refresh = true } = {}) {
@@ -832,7 +901,7 @@ function openLauncher({ refresh = true } = {}) {
   renderLauncherResults();
   $("#launcherDialog").showModal();
   $("#launcherSearch").focus();
-  if (refresh) void refreshLauncher();
+  if (refresh) void refreshLibrary("launcher");
 }
 
 function closeLauncher() {
@@ -860,10 +929,10 @@ function updateLauncherPreview() {
   else if (!missing.length && !$("#launcherInsertBtn").hidden) $("#launcherMissing").textContent = "Ready to insert";
 }
 
-function selectLauncherPrompt(id) {
+function selectLauncherPrompt(id, values = Object.create(null)) {
   const prompt = state.prompts.find(item => item.id === id && !item.deletedAt);
   if (!prompt) return;
-  state.launcherId = id; state.launcherValues = Object.create(null);
+  state.launcherId = id; state.launcherValues = values;
   $("#launcherSearchView").hidden = true; $("#launcherPromptView").hidden = false;
   $("#launcherPromptTitle").textContent = prompt.title; $("#launcherPromptCollection").textContent = prompt.collection;
   const options = inputOptions(prompt);
@@ -876,6 +945,7 @@ async function insertLauncherPrompt() {
   const prompt = state.prompts.find(item => item.id === state.launcherId && !item.deletedAt);
   const button = $("#launcherInsertBtn");
   if (!prompt || button.hidden || button.disabled) return;
+  if (!await checkCurrent(prompt, true) || button.disabled) return;
   state.launcherBusy = true;
   updateLauncherPreview();
   try {
@@ -903,6 +973,7 @@ async function insertLauncherPrompt() {
 async function copyLauncherPrompt() {
   const prompt = state.prompts.find(item => item.id === state.launcherId && !item.deletedAt);
   if (!prompt || $("#launcherCopyBtn").disabled) return;
+  if (!await checkCurrent(prompt, true) || $("#launcherCopyBtn").disabled) return;
   state.launcherBusy = true; updateLauncherPreview();
   try {
     if (!await copyText(launcherText(prompt), "Prompt")) { $("#launcherMissing").textContent = "Copy failed. Try again."; return; }
@@ -1075,15 +1146,12 @@ async function loadStore() {
   const [response, suggestions] = await Promise.all([fetch("/api/state"), LAUNCHER_MODE ? [] : loadSuggestions()]);
   if (!response.ok) throw new Error("Unable to load prompt store.");
   const payload = await response.json();
-  state.prompts = payload.store.prompts;
-  state.basePrompts = state.prompts.slice();
-  state.serverRevision = payload.revision;
+  acceptLibrary(payload);
   state.loaded = true;
   els.newPromptBtn.disabled = false;
   $("#quickLaunchBtn").disabled = false;
   $("#launcherSearch").disabled = false;
   state.suggestions = suggestions;
-  setWorkspaceMeta(payload.meta);
   if (state.meta.backupWarning) showToast(state.meta.backupWarning);
   state.cwd = localStorage.getItem("promptKeeper.cwd") || state.meta.defaultCwd || "";
   state.sort = localStorage.getItem("promptKeeper.sort") || "smart";
@@ -1880,7 +1948,7 @@ async function copyPromptById(id) {
   showMobileDetail();
   els.useView.scrollIntoView({ behavior: "smooth", block: "start" });
   if (itemVariables(prompt).length) els.variableFields.querySelector("[data-var]")?.focus();
-  else if (prompt.content.trim() && await copyText(prompt.content, isCommand(prompt) ? "Command" : "Prompt")) markPromptUsed(id);
+  else if (prompt.content.trim() && await checkCurrent(prompt) && await copyText(prompt.content, isCommand(prompt) ? "Command" : "Prompt")) markPromptUsed(id);
 }
 
 function downloadStore(prompts = state.prompts) {
@@ -2232,7 +2300,7 @@ async function runSelectedTool() {
   const tool = state.runTool;
   const cwd = state.cwd;
   if (!await confirmAction(`Run with ${tool === "codex-exec" ? "Codex" : "Claude"}?`, `This sends your prompt to your local CLI account and may use paid provider credits. The CLI will run in:\n${cwd || state.meta.defaultCwd}`, "Run prompt")) return;
-  if (state.running) return;
+  if (!await checkCurrent(prompt) || state.running || body !== renderedPrompt()) return;
   state.running = true;
   state.runResults.set(prompt.id, "Running...");
   els.runBtn.disabled = true;
@@ -2328,7 +2396,7 @@ $("#copyOpenChat").addEventListener("click", async () => {
     $("#chatDialog").close(); els.settingsDialog.close(); readyToUse(); return;
   }
   const prompt = selectedPrompt(), provider = $("#chatProvider").value, url = chatSites[provider];
-  if (!prompt || !url || isCommand(prompt)) return;
+  if (!prompt || !url || isCommand(prompt) || !await checkCurrent(prompt) || provider !== $("#chatProvider").value || !readyToUse()) return;
   const copied = await copyText(renderedPrompt(), "Prompt");
   if (!copied) { $("#chatHandoffStatus").textContent = "Clipboard unavailable. Select the prompt preview and copy it."; return; }
   markPromptUsed(prompt.id);
@@ -2425,12 +2493,17 @@ $("#launcherDialog").addEventListener("keydown", event => {
 window.addEventListener("promptKeeperLauncherShown", () => {
   if (!state.loaded) return;
   if (!$("#launcherDialog").open) openLauncher();
-  else { $("#launcherBackBtn").click(); void refreshLauncher(); }
+  else { $("#launcherBackBtn").click(); void refreshLibrary("launcher"); }
 });
-window.addEventListener("focus", () => { if ($("#launcherDialog").open) { if (!state.launcherId) $("#launcherSearch").focus(); void refreshLauncher(); } });
+window.addEventListener("focus", () => {
+  if ($("#launcherDialog").open) {
+    if (!state.launcherId) $("#launcherSearch").focus();
+    void refreshLibrary("launcher");
+  } else if (idleLibrary()) void refreshLibrary("idle");
+});
 window.addEventListener("promptKeeperLibraryShown", async event => {
   if (state.saveRevision !== state.savedRevision || state.saveInFlight || $("dialog[open]")) return;
-  if (!await refreshLauncher({ force: true }) || $("dialog[open]")) return;
+  if (!await refreshLibrary("handoff") || $("dialog[open]")) return;
   const id = event.detail?.promptId;
   if (!openLibraryItem(id)) render();
 });
@@ -2711,18 +2784,19 @@ els.clearVarsBtn.addEventListener("click", () => {
 els.copyPromptBtn.addEventListener("click", async () => {
   if (!readyToUse()) return;
   const prompt = selectedPrompt();
+  if (!await checkCurrent(prompt) || !readyToUse()) return;
   const copied = await copyText(renderedPrompt(), isCommand(prompt) ? "Command" : "Prompt");
   if (copied && prompt) { markPromptUsed(prompt.id); showCopyFeedback(prompt.id); }
 });
 els.copyCodexBtn.addEventListener("click", async () => {
   if (!readyToUse()) return;
   const prompt = selectedPrompt();
-  if (await copyText(heredocCommand("codex-exec"), "Codex command") && prompt) markPromptUsed(prompt.id);
+  if (await checkCurrent(prompt) && readyToUse() && await copyText(heredocCommand("codex-exec"), "Codex command")) markPromptUsed(prompt.id);
 });
 els.copyClaudeBtn.addEventListener("click", async () => {
   if (!readyToUse()) return;
   const prompt = selectedPrompt();
-  if (await copyText(heredocCommand("claude-print"), "Claude command") && prompt) markPromptUsed(prompt.id);
+  if (await checkCurrent(prompt) && readyToUse() && await copyText(heredocCommand("claude-print"), "Claude command")) markPromptUsed(prompt.id);
 });
 
 els.codexModeBtn.addEventListener("click", () => {
