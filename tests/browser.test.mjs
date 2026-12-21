@@ -5,6 +5,7 @@ import { test } from "node:test";
 import path from "node:path";
 import { EOL, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
+import { LibraryStorage } from "../storage.mjs";
 import { fixtures, mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
 
 const { chromium } = await import(process.env.PROMPT_KEEPER_PLAYWRIGHT_MODULE || "playwright");
@@ -543,7 +544,7 @@ test("dated backup review and restore keep newer prompts recoverable", async t =
   await page.locator(`[data-review-backup="${backup.id}"]`).click();
   await textIncludes(page, "#backupReviewSummary", "1 changed");
   assert.match(await page.locator("#backupReviewSummary").innerText(), /1 moved to Trash/);
-  assert.match(await page.locator("#backupReviewPrompts").innerText(), /Company brief.*Change.*Newer prompt.*Keep in Trash/s);
+  assert.match(await page.locator("#backupReviewPrompts").innerText(), /Company brief.*Change.*Newer prompt.*Move to Trash/s);
   await page.screenshot({ path: path.join(evidence, "backup-review.png") });
   const before = await server.state(); await page.click("#backupsCloseBtn"); assert.deepEqual((await server.state()).store, before.store);
   await page.click("#settingsBtn"); await page.click("#openBackupsBtn"); await page.locator(`[data-review-backup="${backup.id}"]`).click();
@@ -1384,4 +1385,45 @@ test("a large UTF-8 library exports a restorable one-time archive or explicit ra
   await page.click("#settingsBtn"); await page.click("#exportBtn");
   const raw = page.waitForEvent("download"); await page.click("#exportRaw");
   assert.equal(await readFile(await (await raw).path(),"utf8"),json);
+});
+
+test("backup review restores missing history alone and offers the same safe choice for mixed changes", async t => {
+  const {page,server} = await setup(t);
+  const state = await server.state();
+  const [one,two] = state.store.prompts;
+  const versions = Array.from({length:30},(_,i)=>({
+    id:"prior-"+i,label:"Old title "+i,title:"Earlier",content:"Historical content "+i,
+    createdAt:"2025-01-02T00:00:00.000Z",updatedAt:"2025-01-01T00:00:00.000Z"
+  }));
+  const storage = new LibraryStorage(server.data,{});
+  const backup = storage.createBackup("manual",{version:2,prompts:[{...one,useCount:88,versions},two]});
+  const review = async id => {
+    await page.click("#settingsBtn"); await page.click("#openBackupsBtn");
+    await page.locator('[data-review-backup="'+id+'"]').click();
+    await page.locator("#backupReviewView").waitFor();
+  };
+  await review(backup.id);
+  await textIncludes(page,"#backupReviewSummary","30 revisions to recover");
+  assert.equal(await page.isEnabled("#restoreBackupBtn"),true);
+  assert.equal(await page.isVisible("#restoreHistoryBtn"),false);
+  await page.screenshot({path:path.join(evidence,"recover-history.png")});
+  await page.click("#restoreBackupBtn"); await page.locator("#backupsDialog").waitFor({state:"hidden"});
+  await textIncludes(page,"#versionCount","30");
+  const restored = await server.state();
+  assert.deepEqual({...restored.store.prompts[0],versions:[]},one);
+  assert.equal(new Set(restored.store.prompts[0].versions.map(v=>v.id)).size,30);
+  await review(backup.id);
+  assert.equal(await page.isDisabled("#restoreBackupBtn"),true);
+  await page.click("#backupsCloseBtn");
+
+  const mixed = storage.createBackup("manual",{version:2,prompts:[{...one,content:"Old text",versions:[{...versions[0],id:"extra"}]}]});
+  await page.setViewportSize({width:320,height:740});
+  await review(mixed.id);
+  assert.ok(await page.locator("#backupReviewView").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await page.screenshot({path:path.join(evidence,"recover-mixed-mobile.png")});
+  await page.click("#restoreHistoryBtn"); await page.locator("#backupsDialog").waitFor({state:"hidden"});
+  const after = await server.state();
+  assert.equal(after.store.prompts[0].versions.length,31);
+  assert.equal(after.store.prompts[0].content,one.content);
+  assert.deepEqual(after.store.prompts[1],two);
 });

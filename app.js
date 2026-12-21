@@ -1057,29 +1057,43 @@ async function reviewBackup(id) {
     $("#backupsStatus").textContent = "Backup verified";
     $("#backupReviewTitle").textContent = fullTimestamp(payload.backup.createdAt);
     const counts = status => payload.prompts.filter(prompt => prompt.status === status).length;
-    $("#backupReviewSummary").textContent = `${counts("change")} changed · ${counts("add")} restored · ${counts("trash")} moved to Trash · ${counts("unchanged")} unchanged`;
-    const labels = { add: "Restore", change: "Change", trash: "Keep in Trash", unchanged: "Unchanged" };
-    $("#backupReviewPrompts").innerHTML = payload.prompts.filter(prompt => prompt.status !== "unchanged").map(prompt => `<div><span>${escapeHtml(prompt.title)}</span><small>${labels[prompt.status]}</small></div>`).join("") || '<p class="muted">All prompt content already matches this backup.</p>';
-    $("#backupRestoreSafety").textContent = payload.recovering ? "The damaged database will be preserved before recovery." : "Your current library will be backed up first. Newer prompts will stay in Trash.";
+    const revisions = n => `${n} revision${n === 1 ? "" : "s"}`;
+    const missing = payload.prompts.reduce((sum,p) => sum + (p.status === "add" ? 0 : p.missingRevisions || 0), 0);
+    const onlyHistory = missing > 0 && !counts("change") && !counts("add") && !counts("trash");
+    const summary = [`${counts("change")} changed`, `${counts("add")} restored`, `${counts("trash")} moved to Trash`, `${counts("unchanged")} unchanged`];
+    if (missing) summary.push(`${revisions(missing)} to recover`);
+    $("#backupReviewSummary").textContent = onlyHistory ? `${revisions(missing)} to recover · Current prompts unchanged` : summary.join(" · ");
+    const labels = { add: "Restore", change: "Change", trash: "Move to Trash", history: "" };
+    $("#backupReviewPrompts").innerHTML = payload.prompts.filter(p => p.status !== "unchanged").map(p => {
+      const label = [labels[p.status], p.missingRevisions && "+" + revisions(p.missingRevisions)].filter(Boolean).join(" · ");
+      return `<div><span>${escapeHtml(p.title)}</span><small>${escapeHtml(label)}</small></div>`;
+    }).join("") || '<p class="muted">All prompt content and revisions already match this backup.</p>';
+    $("#backupRestoreSafety").textContent = payload.recovering ? "The damaged database will be preserved before recovery."
+      : onlyHistory ? "Only missing revisions will be added. Your current prompts will stay as they are."
+      : "Your current library will be backed up first." + (missing ? " Choose “Restore history only” to add revisions without replacing text or moving items to Trash." : "");
+    $("#restoreHistoryBtn").hidden = !missing || onlyHistory;
+    $("#restoreBackupBtn span").textContent = onlyHistory ? "Restore history" : "Restore backup";
+    state.backupReview.onlyHistory = onlyHistory;
     $("#restoreBackupBtn").disabled = !payload.recovering && payload.prompts.every(prompt => prompt.status === "unchanged");
   } catch (error) { $("#backupsStatus").textContent = error.message; }
 }
 
-async function restoreBackup() {
+async function restoreBackup(historyOnly = false) {
   if (state.backupBusy || !state.backupReview || $("#restoreBackupBtn").disabled) return;
-  state.backupBusy = true; $("#restoreBackupBtn").disabled = true;
-  $("#backupsStatus").textContent = "Restoring backup";
+  historyOnly ||= state.backupReview.onlyHistory;
+  state.backupBusy = true; $("#restoreBackupBtn").disabled = $("#restoreHistoryBtn").disabled = true;
+  $("#backupsStatus").textContent = historyOnly ? "Restoring history" : "Restoring backup";
   try {
-    const response = await fetch(`/api/backups/${encodeURIComponent(state.backupReview.backup.id)}/restore`, { method: "POST", headers: requestHeaders({ "If-Match": state.backupReview.libraryRevision }), body: "{}" });
+    const response = await fetch(`/api/backups/${encodeURIComponent(state.backupReview.backup.id)}/restore`, { method: "POST", headers: requestHeaders({ "If-Match": state.backupReview.libraryRevision }), body: JSON.stringify({ historyOnly }) });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "Restore failed. Your library has not been replaced.");
     state.savedRevision = state.saveRevision; state.saveBlocked = false;
     localStorage.removeItem(DRAFT_KEY);
     await loadStore();
     $("#backupsDialog").close();
-    showToast("Backup restored. Your previous library is recoverable in Backups.");
+    showToast(historyOnly ? "Missing revisions restored." : "Backup restored. Your previous library is recoverable in Backups.");
   } catch (error) { $("#backupsStatus").textContent = error.message; }
-  finally { state.backupBusy = false; $("#restoreBackupBtn").disabled = false; }
+  finally { state.backupBusy = false; $("#restoreBackupBtn").disabled = $("#restoreHistoryBtn").disabled = false; }
 }
 
 function scheduleSave() {
@@ -2626,7 +2640,8 @@ $("#refreshBackupsBtn").addEventListener("click", () => void openBackups());
 $("#backupReviewBackBtn").addEventListener("click", () => { if (!state.backupBusy) void openBackups(); });
 $("#backupsDialog").addEventListener("cancel", event => { if (state.backupBusy) event.preventDefault(); });
 $("#backupsList").addEventListener("click", event => { const button = event.target.closest("[data-review-backup]"); if (button) void reviewBackup(button.dataset.reviewBackup); });
-$("#restoreBackupBtn").addEventListener("click", restoreBackup);
+$("#restoreBackupBtn").addEventListener("click", () => restoreBackup());
+$("#restoreHistoryBtn").addEventListener("click", () => restoreBackup(true));
 $("#backupNowBtn").addEventListener("click", async () => {
   if (state.backupBusy) return;
   if (state.saveRevision !== state.savedRevision || state.saveInFlight) { $("#backupsStatus").textContent = "Finish saving your changes before backing up."; return; }

@@ -419,6 +419,33 @@ function runTool({ tool, prompt, cwd }, res) {
   });
 }
 
+function compareBackup(archived, current) {
+  const byId = new Map(current.map(p => [p.id, p]));
+  const backedUp = new Set(archived.map(p => p.id));
+  const fields = ["title", "content", "collection", "tags", "notes", "favorite", "deletedAt", "shortcut", "pinned"];
+  const history = new Map();
+  const prompts = archived.map(prompt => {
+    const prior = byId.get(prompt.id);
+    const known = new Set(prior?.versions.map(v => v.id));
+    const missing = prompt.versions.filter(v => {
+      if (known.has(v.id)) return false;
+      known.add(v.id);
+      return true;
+    });
+    if (prior && missing.length) {
+      const versions = [...prior.versions, ...missing].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+      history.set(prompt.id, { ...prior, versions });
+    }
+    const changed = prior && fields.some(key => JSON.stringify(prompt[key]) !== JSON.stringify(prior[key]));
+    const status = !prior ? "add" : changed ? "change" : missing.length ? "history" : "unchanged";
+    return { id:prompt.id, title:prompt.title, status, missingRevisions:missing.length };
+  });
+  for (const prompt of current) {
+    if (!backedUp.has(prompt.id) && !prompt.deletedAt) prompts.push({ id: prompt.id, title: prompt.title, status: "trash" });
+  }
+  return { prompts, history };
+}
+
 async function handleApi(req, res, url) {
   try {
     if (!["GET", "PUT", "POST"].includes(req.method)) throw new HttpError(405, "Method not allowed.");
@@ -560,24 +587,29 @@ async function handleApi(req, res, url) {
     }
     const backupRoute = url.pathname.match(/^\/api\/backups\/([^/]+)(\/restore)?$/);
     if (backupRoute) {
+      const restoring = req.method === "POST" && backupRoute[2];
+      const historyOnly = restoring && JSON.parse(await readRequestBody(req, 1024) || "{}")?.historyOnly === true;
       let backup;
       try { backup = storage.readBackup(decodeURIComponent(backupRoute[1])); }
       catch { throw new HttpError(422, "This backup could not be verified. Nothing was changed."); }
       let current = null;
       try { current = readStoreRecord(); } catch {}
       const libraryRevision = current?.revision || "unavailable";
+      const { prompts, history } = compareBackup(backup.store.prompts, current?.store.prompts || []);
       if (req.method === "GET" && !backupRoute[2]) {
-        const byId = new Map((current?.store.prompts || []).map(prompt => [prompt.id, prompt]));
-        const backedUp = new Set(backup.store.prompts.map(prompt => prompt.id));
-        const prompts = backup.store.prompts.map(prompt => ({ id: prompt.id, title: prompt.title, status: !byId.has(prompt.id) ? "add" : ["title", "content", "collection", "tags", "notes", "favorite", "deletedAt", "shortcut", "pinned"].some(key => JSON.stringify(prompt[key]) !== JSON.stringify(byId.get(prompt.id)[key])) ? "change" : "unchanged" }));
-        for (const prompt of current?.store.prompts || []) if (!backedUp.has(prompt.id) && !prompt.deletedAt) prompts.push({ id: prompt.id, title: prompt.title, status: "trash" });
         sendJson(res, 200, { backup: { id: backup.id, createdAt: backup.createdAt, reason: backup.reason, promptCount: backup.promptCount, revisionCount: backup.revisionCount }, prompts, libraryRevision, recovering: !current });
         return;
       }
-      if (req.method === "POST" && backupRoute[2]) {
+      if (restoring) {
         if (req.headers["if-match"] !== libraryRevision) throw new HttpError(409, "The library changed. Review the backup again before restoring.");
+        if (historyOnly && !current) throw new HttpError(409, "Recover the library before restoring individual revisions.");
         let record;
-        if (current) {
+        const onlyHistoryDiffers = prompts.every(p => p.status === "history" || p.status === "unchanged");
+        if (current && (historyOnly || onlyHistoryDiffers)) {
+          if (!history.size) return sendJson(res, 200, current);
+          storage.createBackup("before-restore", current.store);
+          record = writeStore({ changes:[...history.values()] }, current.revision);
+        } else if (current) {
           storage.createBackup("before-restore", current.store);
           const ids = new Set(backup.store.prompts.map(prompt => prompt.id));
           const preserved = current.store.prompts.filter(prompt => !ids.has(prompt.id)).map(prompt => ({ ...prompt, deletedAt: prompt.deletedAt || nowIso() }));

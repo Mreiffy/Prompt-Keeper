@@ -284,3 +284,34 @@ test("new shortcuts are unique across whole-library and compact saves, including
   assert.deepEqual((await server.state()).store,first.store);
   assert.equal((await put({changes:[a,duplicate]},first,true)).response.status,200);
 });
+
+test("history-only restore preserves newer content, usage, order and unrelated prompts", async t => {
+  const server = await serverTest(t);
+  const state = await server.state();
+  const [one,two] = state.store.prompts;
+  const local = {...one,title:"Updated text",useCount:12,lastUsedAt:"2026-01-02T10:00:00.000Z",versions:[version("local")]};
+  await request(server,"/api/state",{method:"PUT",headers:mutationHeaders(state),body:JSON.stringify({changes:[local]})});
+  const before = await server.state();
+  const storage = new LibraryStorage(server.data, options());
+  const backup = storage.createBackup("manual",{version:2,prompts:[
+    {...one,versions:[version("missing"),version("local","ignore conflicting copy"),version("missing")]},
+    {...two,id:"older"}
+  ]});
+  const route = "/api/backups/"+backup.id;
+  const preview = (await request(server,route)).body;
+  assert.equal(preview.prompts.find(p=>p.id==="one").missingRevisions,1);
+  assert.deepEqual(preview.prompts.map(p=>p.status),["change","add","trash"]);
+  const restore = revision => request(server,route+"/restore",{method:"POST",headers:mutationHeaders(revision),body:JSON.stringify({historyOnly:true})});
+  assert.equal((await restore(state)).response.status,409);
+  assert.deepEqual((await server.state()).store,before.store);
+  assert.equal((await restore(before)).response.status,200);
+  const after = await server.state();
+  const saved = after.store.prompts[0];
+  assert.equal(saved.versions.length,before.store.prompts[0].versions.length+1);
+  assert.equal(saved.versions.find(v=>v.id==="local").content,"original");
+  assert.deepEqual({...saved,versions:before.store.prompts[0].versions},before.store.prompts[0]);
+  assert.deepEqual(after.store.prompts.slice(1),before.store.prompts.slice(1));
+  assert.equal((await request(server,route)).body.prompts[0].missingRevisions,0);
+  assert.equal((await restore(after)).response.status,200);
+  assert.equal((await server.state()).revision,after.revision);
+});
