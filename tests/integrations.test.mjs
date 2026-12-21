@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 import { checkForUpdate, installedRelease } from "../release.mjs";
-import { appDirectory, mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
+import { appDirectory, fixtures, mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
 
 test("update checks compare stable GitHub versions numerically and handle unavailable releases", async () => {
   const [major, minor] = installedRelease.version.split(".").map(Number);
@@ -19,6 +19,13 @@ test("update checks compare stable GitHub versions numerically and handle unavai
   await assert.rejects(check("invalid"), /stable release/);
   await assert.rejects(checkForUpdate(async () => new Response(null, { status: 404 })), /unavailable/);
 });
+
+function callMcp(config, messages) {
+  const proc = spawnSync(config.command, config.args, { env: { ...process.env, ...config.env }, encoding: "utf8",
+    input: messages.map(([method, params], i) => JSON.stringify({ jsonrpc: "2.0", id: i + 1, method, params })).join("\n") + "\n" });
+  assert.equal(proc.status, 0, proc.stderr);
+  return proc.stdout.trim().split("\n").map(line => JSON.parse(line));
+}
 
 test("the copied MCP configuration runs read-only prompt discovery, rendering, and tools", async t => {
   const server = await startTestServer();
@@ -36,12 +43,7 @@ test("the copied MCP configuration runs read-only prompt discovery, rendering, a
   assert.equal((await server.state()).store.prompts.find(p => p.id === "three").kind, "command");
   const config = (await (await fetch(server.base + "/api/mcp-config")).json()).mcpServers["prompt-keeper"];
   assert.deepEqual(config.args, [path.join(appDirectory, "mcp.mjs")]);
-  const call = messages => {
-    const proc = spawnSync(config.command, config.args, { env: { ...process.env, ...config.env }, encoding: "utf8",
-      input: messages.map(([method, params], i) => JSON.stringify({ jsonrpc: "2.0", id: i + 1, method, params })).join("\n") + "\n" });
-    assert.equal(proc.status, 0, proc.stderr);
-    return proc.stdout.trim().split("\n").map(line => JSON.parse(line));
-  };
+  const call = messages => callMcp(config, messages);
   const [init, listed, searched] = call([["initialize", {protocolVersion:"2025-06-18"}],["prompts/list", {}],["tools/call", {name:"search_prompts", arguments:{query:"company"}}]]);
   assert.equal(init.result.protocolVersion,"2025-06-18");
   assert.equal(listed.result.prompts.length,1);
@@ -112,4 +114,24 @@ test("encrypted vault writes are revision-checked independently of library state
   assert.equal((await put(vault, initial.revision)).status, 409);
   assert.equal((await fetch(server.base + "/data/private.sqlite")).status, 404);
   assert.equal((await server.state()).revision, state.revision);
+});
+
+test("legacy aliases stay addressable by ID and never select an arbitrary MCP prompt", async t => {
+  const server = await startTestServer({prompts: fixtures.map(p=>({...p,shortcut:"/brief"}))});
+  t.after(()=>server.stop());
+  const state = await server.state();
+  const config = (await (await fetch(server.base + "/api/mcp-config")).json()).mcpServers["prompt-keeper"];
+  const [list, byName, bySlash, tool, byId] = callMcp(config, [
+    ["prompts/list",{}], ["prompts/get",{name:"brief"}], ["prompts/get",{name:"/brief"}],
+    ["tools/call",{name:"get_prompt", arguments:{id:"/brief"}}], ["tools/call",{name:"get_prompt", arguments:{id:"two"}}]
+  ]);
+  const names = list.result.prompts.map(p=>p.name);
+  assert.equal(new Set(names).size,2); assert.ok(!names.includes("brief"));
+  for (const result of [byName,bySlash]) assert.match(result.error.message,/Multiple prompts/);
+  assert.equal(tool.result.isError,true);
+  assert.equal(byId.result.content[0].text,fixtures[1].content);
+  const repair = await fetch(server.base + "/api/state", {method:"PUT",headers:mutationHeaders(state),
+    body: JSON.stringify({changes:[{...state.store.prompts[0],shortcut:"/company"}]})});
+  assert.equal(repair.status,200);
+  assert.equal(callMcp(config,[["prompts/get",{name:"brief"}]])[0].result.messages[0].content.text,fixtures[1].content);
 });

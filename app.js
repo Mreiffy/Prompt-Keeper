@@ -180,9 +180,10 @@ function hydrateIcons() {
   for (const node of document.querySelectorAll("[data-pending-icon]")) delete node.dataset.pendingIcon;
 }
 
-function showToast(message, action = null) {
+function showToast(message, action = null, actionLabel = "Undo") {
   els.toastMessage.textContent = message;
   els.toastAction.hidden = !action;
+  if (action) els.toastAction.textContent = actionLabel;
   els.toastAction.onclick = action ? () => { action(); els.toast.hidden = true; } : null;
   els.toast.hidden = false;
   clearTimeout(showToast.timer);
@@ -302,7 +303,32 @@ function mergePrompts(base, local, remote) {
       else { if (r) prompts.push(r); if (l) conflicts.push(l); }
     }
   }
-  return { prompts, conflicts };
+  // A stale window can assign a shortcut claimed by another prompt. Retain
+  // the saved owner and all other edits, then offer to rename the new alias.
+  const reserved = new Set(remote.map(p => p.shortcut).filter(Boolean));
+  const collisions = [];
+  for (const [index, p] of prompts.entries()) {
+    const prior = theirs.get(p.id)?.shortcut;
+    if (!p.shortcut || p.shortcut === prior) continue;
+    if (reserved.has(p.shortcut)) {
+      collisions.push(p);
+      prompts[index] = { ...p, shortcut: prior || "" };
+    } else reserved.add(p.shortcut);
+  }
+  return { prompts, conflicts, collisions };
+}
+
+function explainCollisions(collisions) {
+  if (!collisions.length) return;
+  const { id, shortcut } = collisions[0];
+  const message = collisions.length === 1 ? `${shortcut} is taken. Choose another shortcut.` : "Some shortcuts are taken. Choose other names in Edit.";
+  showToast(message, () => {
+    if (!openLibraryItem(id)) return;
+    setEditing(true);
+    $("#detailsPanel").open = true;
+    $("#shortcutInput").focus();
+    $("#shortcutInput").select();
+  }, "Edit shortcut");
 }
 
 function restoreVersions(prompts, canonical) {
@@ -802,11 +828,17 @@ function launcherMatches() {
 
 function renderLauncherResults() {
   const matches = launcherMatches();
+  const query = $("#launcherSearch").value.trim().toLowerCase();
+  const ambiguous = query.startsWith("/") && matches.filter(p => p.shortcut === query).length > 1;
   state.launcherIndex = Math.max(0, Math.min(state.launcherIndex, matches.length - 1));
   $("#launcherStatus").textContent = matches.length ? `${matches.length} prompt${matches.length === 1 ? "" : "s"}${matches.length === 30 ? " shown" : ""}` : "No matching prompts";
+  if (ambiguous) {
+    state.launcherIndex = -1;
+    $("#launcherStatus").textContent = "Shortcut in use by multiple items. Choose one or rename it in Edit.";
+  }
   $("#launcherResults").innerHTML = matches.map((prompt, index) => `<div id="launcher-result-${index}" role="option" aria-selected="${index === state.launcherIndex}" data-launcher-id="${escapeHtml(prompt.id)}"><span class="launcher-result-icon">${icon(prompt.pinned ? "pin" : prompt.favorite ? "star" : "file-text")}</span><div><strong>${escapeHtml(prompt.title)}</strong><p>${prompt.shortcut ? escapeHtml(prompt.shortcut) + " · " : ""}${escapeHtml(prompt.collection)}${prompt.tags.length ? ` · ${escapeHtml(prompt.tags.join(", "))}` : ""}</p></div>${icon("chevron-right")}</div>`).join("");
   $("#launcherSearch").setAttribute("aria-expanded", String(Boolean(matches.length)));
-  if (matches.length) $("#launcherSearch").setAttribute("aria-activedescendant", `launcher-result-${state.launcherIndex}`);
+  if (matches.length && state.launcherIndex >= 0) $("#launcherSearch").setAttribute("aria-activedescendant", `launcher-result-${state.launcherIndex}`);
   else $("#launcherSearch").removeAttribute("aria-activedescendant");
   hydrateIcons();
 }
@@ -1100,6 +1132,7 @@ async function saveStore() {
       state.saveRevision += 1;
       persistDraft();
       render();
+      explainCollisions(merged.collisions);
       return;
     }
     const payload = await response.json();
@@ -2463,7 +2496,7 @@ $("#launcherSearch").addEventListener("keydown", event => {
   if (event.isComposing || !["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
   const options = $("#launcherResults").children;
   const current = options[state.launcherIndex];
-  if (!current) return;
+  if (!current && event.key !== "ArrowDown") return;
   event.preventDefault();
   if (event.key === "Enter") {
     selectLauncherPrompt(current.dataset.launcherId);
@@ -2473,7 +2506,7 @@ $("#launcherSearch").addEventListener("keydown", event => {
   const next = options[state.launcherIndex + step];
   if (!next) return;
   state.launcherIndex += step;
-  current.setAttribute("aria-selected", "false");
+  current?.setAttribute("aria-selected", "false");
   next.setAttribute("aria-selected", "true");
   event.currentTarget.setAttribute("aria-activedescendant", next.id);
   next.scrollIntoView({ block: "nearest" });
@@ -2563,7 +2596,8 @@ els.recoverDraftBtn.addEventListener("click", async () => {
     resetFilters();
     scheduleSave();
     if (draft.key && draft.key !== DRAFT_KEY) localStorage.removeItem(draft.key);
-    showToast(copies.length ? "Both versions kept. Recovered copies added." : "Draft restored");
+    if (merged.collisions.length) explainCollisions(merged.collisions);
+    else showToast(copies.length ? "Both versions kept. Recovered copies added." : "Draft restored");
   } catch (error) { showToast(error.message); }
 });
 els.reloadStoreBtn.addEventListener("click", async () => {

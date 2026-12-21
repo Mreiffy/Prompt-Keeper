@@ -5,7 +5,7 @@ import { test } from "node:test";
 import path from "node:path";
 import { EOL, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import { mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
+import { fixtures, mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
 
 const { chromium } = await import(process.env.PROMPT_KEEPER_PLAYWRIGHT_MODULE || "playwright");
 const require = createRequire(import.meta.url);
@@ -1287,4 +1287,39 @@ test("simultaneous copies add both uses and a racing edit keeps its text", async
     if (editing) assert.equal(item.content, "An edit during copy.");
     assert.equal(await page.isVisible("#recoveryBanner"), false);
   }
+});
+
+test("two windows assigning a shortcut keep both prompts and offer a new name", async t => {
+  const {page, context, server} = await setup(t);
+  const other = await context.newPage(); await other.goto(server.base);
+  await edit(page, "one"); await edit(other, "two");
+  const assign = async (p, name) => saveAfter(p, async () => {
+    await p.fill("#shortcutInput", name); await p.press("#shortcutInput", "Tab");
+  });
+  await assign(page, "brief");
+  await other.bringToFront();
+  await other.fill("#titleInput", "My second prompt");
+  await assign(other, "/Brief");
+  await textIncludes(other, "#toastMessage", "/brief is taken");
+  const {store} = await server.state();
+  assert.equal(store.prompts.length, 2);
+  assert.equal(store.prompts.find(p=>p.id==="two").title, "My second prompt");
+  assert.deepEqual(store.prompts.filter(p=>p.shortcut==="/brief").map(p=>p.id), ["one"]);
+  await other.screenshot({path:path.join(evidence,"shortcut-conflict.png")});
+  await other.click("#toastAction");
+  assert.equal(await other.evaluate(()=>document.activeElement.id), "shortcutInput");
+  await assign(other,"/explain");
+  await other.click("#quickLaunchBtn"); await other.fill("#launcherSearch","/brief");
+  assert.equal(await other.locator("#launcherResults [role=option]").count(),1);
+  await other.screenshot({path:path.join(evidence,"shortcut.png")});
+});
+
+test("legacy shortcut duplicates require an explicit launcher choice", async t => {
+  const {page} = await setup(t, {prompts:fixtures.map(p=>({...p,shortcut:"/brief"}))});
+  await page.click("#quickLaunchBtn"); await page.fill("#launcherSearch","/brief");
+  await textIncludes(page,"#launcherStatus","multiple items");
+  await page.press("#launcherSearch","Enter");
+  assert.equal(await page.isVisible("#launcherPromptView"),false);
+  await page.press("#launcherSearch","ArrowDown"); await page.press("#launcherSearch","Enter");
+  assert.equal(await page.isVisible("#launcherPromptView"),true);
 });

@@ -264,3 +264,23 @@ test("encrypted folder backups are opt-in, portable across computers and reviewe
   assert.equal((await post(first,{action:"disable"})).body.enabled, false);
   assert.equal((await post(first,{action:"now"})).response.status, 422);
 });
+
+test("new shortcuts are unique across whole-library and compact saves, including Trash", async t => {
+  const server = await serverTest(t);
+  const state = await server.state();
+  const [a,b] = state.store.prompts;
+  const put = (body, revision, compact=false) => request(server, "/api/state", {
+    method:"PUT", headers:mutationHeaders(revision,compact ? {"X-Prompt-Keeper-Response":"changes"} : {}), body:JSON.stringify(body)
+  });
+  const taken = {...a, shortcut:"/brief", deletedAt:"2026-01-03T00:00:00.000Z"};
+  const duplicate = {...b, shortcut:"/brief", notes:"must roll back"};
+  assert.equal((await put({prompts:[taken,duplicate]},state)).response.status,422);
+  assert.equal((await server.state()).revision,state.revision);
+  assert.equal((await put({changes:[taken]},state,true)).response.status,200);
+  const first = await server.state();
+  const rejected = await put({changes:[duplicate]},first,true);
+  assert.equal(rejected.response.status,422);
+  assert.match(rejected.body.error,/shortcut/i);
+  assert.deepEqual((await server.state()).store,first.store);
+  assert.equal((await put({changes:[a,duplicate]},first,true)).response.status,200);
+});

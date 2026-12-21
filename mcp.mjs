@@ -18,7 +18,7 @@ const tools = [
 ].map(tool => ({ ...tool, annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } }));
 
 function promptName(row) {
-  if (row.shortcut) return row.shortcut.slice(1);
+  if (row.shortcut && !row.ambiguous) return row.shortcut.slice(1);
   const slug = row.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 70) || "prompt";
   return slug + "-" + createHash("sha256").update(row.id).digest("hex").slice(0, 12);
 }
@@ -41,16 +41,25 @@ function library({ id, offset } = {}) {
     }
     if (id !== undefined) {
       if (!id.startsWith("/")) return db.prepare(sql + " AND id=?").all(...args, id);
-      const matches = db.prepare(sql + " AND shortcut=? LIMIT 2").all(...args, id.toLowerCase());
-      return matches.length === 1 ? matches : [];
+      return db.prepare(sql + " AND shortcut=? LIMIT 2").all(...args, id.toLowerCase());
     }
     const ordered = sql + " ORDER BY title COLLATE NOCASE, id";
-    if (offset !== undefined) return db.prepare(ordered + " LIMIT 51 OFFSET ?").all(...args, offset);
-    return db.prepare(ordered).all(...args);
+    const rows = offset !== undefined ? db.prepare(ordered + " LIMIT 51 OFFSET ?").all(...args, offset) : db.prepare(ordered).all(...args);
+    if (rows.some(p => p.shortcut)) {
+      // Count only visible items, including those outside the current page.
+      const collisions = db.prepare("SELECT shortcut FROM (" + sql + ") WHERE shortcut IS NOT NULL GROUP BY shortcut HAVING count(*)>1").all(...args);
+      const duplicates = new Set(collisions.map(row => row.shortcut));
+      for (const row of rows) row.ambiguous = duplicates.has(row.shortcut);
+    }
+    return rows;
   } catch { throw Object.assign(new Error("Open Prompt Keeper first and use the data directory from Workspace settings → Copy MCP config."), { code: -32603 }); }
   finally { db?.close(); }
 }
 function invalid(message) { throw Object.assign(new Error(message), { code: -32602 }); }
+function uniquePrompt(rows) {
+  if (rows.length > 1) invalid("Multiple prompts use this shortcut. Use a prompt ID or rename the shortcut in Prompt Keeper.");
+  return rows[0];
+}
 function render(prompt, values) {
   if (!prompt) invalid("Saved prompt not found.");
   if (!values || typeof values !== "object" || Array.isArray(values) || Object.values(values).some(v => typeof v !== "string")) invalid("Supply text values for the prompt inputs.");
@@ -88,13 +97,13 @@ function handle(method, params) {
           return terms.every(term => text.includes(term));
         });
         const matches = hits.slice(0, 50).map(p => ({
-          id: p.id, title: p.title, ...(p.shortcut ? { shortcut: p.shortcut } : {}), collection: p.collection, tags: JSON.parse(p.tags || "[]"), variables: itemVariables(p),
+          id: p.id, title: p.title, ...(p.shortcut && !p.ambiguous ? { shortcut: p.shortcut } : {}), collection: p.collection, tags: JSON.parse(p.tags || "[]"), variables: itemVariables(p),
         }));
         return { content: [text(JSON.stringify({ matches, total: hits.length }))] };
       }
       if (params.name !== "get_prompt") invalid("Unknown tool.");
-      const prompt = typeof args.id === "string" ? library({ id: args.id })[0] : null;
       try {
+        const prompt = typeof args.id === "string" ? uniquePrompt(library({ id: args.id })) : null;
         if (!prompt) invalid("Saved prompt not found.");
         return { content: [text(args.values === undefined ? prompt.content : render(prompt, args.values))] };
       } catch (error) { return { isError: true, content: [text(error.message)] }; }
@@ -108,7 +117,8 @@ function handle(method, params) {
         ...(page.length < prompts.length ? { nextCursor: String(offset + page.length) } : {}) };
     }
     case "prompts/get": {
-      const prompt = params.name?.startsWith("/") ? library({ id: params.name })[0] : library().find(p => promptName(p) === params.name);
+      const prompt = uniquePrompt(params.name?.startsWith("/") ? library({ id: params.name })
+        : library().filter(p => promptName(p) === params.name || (p.ambiguous && p.shortcut === "/" + params.name)));
       const content = render(prompt, params.arguments ?? {});
       return { description: prompt.title, messages: [{ role: "user", content: text(content) }] };
     }

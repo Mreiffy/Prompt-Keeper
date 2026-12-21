@@ -20,11 +20,11 @@ export function localFetch(url, init = {}) {
   return globalThis.fetch(url, { ...init, headers, redirect: "error" });
 }
 
-export async function startTestServer({ tools = true, freshLibrary = false, sharingUrl } = {}) {
+export async function startTestServer({ tools = true, freshLibrary = false, sharingUrl, prompts = fixtures } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "prompt-keeper-test-"));
   const data = path.join(directory, "data"), bin = path.join(directory, "bin");
   await mkdir(data); await mkdir(bin);
-  if (!freshLibrary) await writeFile(path.join(data, "prompts.json"), JSON.stringify({ version: 2, prompts: fixtures }));
+  if (!freshLibrary) await writeFile(path.join(data, "prompts.json"), JSON.stringify({ version: 2, prompts }));
   if (tools) {
     for (const name of ["codex", "claude"]) {
       const entry = name === "codex" ? "@openai/codex/bin/codex.js" : "@anthropic-ai/claude-code/cli.js";
