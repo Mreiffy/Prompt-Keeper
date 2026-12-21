@@ -46,7 +46,7 @@ The service operator can shut off all hosted bank access by setting the sharing 
 
 **Save a selection.** Highlight text on a regular web page, right-click and choose **Save to Prompt Keeper**. Check the name, text and type before saving. The extension sends the selection to your local capture window without putting it in the URL. If you already installed the unpacked extension, update its folder, reload it and approve the context-menu permission if prompted. Reopen any existing picker.
 
-The picker inserts only the prompt you choose. The MCP tools read regular prompts and exclude Trash, revision history, notes, and the encrypted vault. Neither integration needs a public server or a model-provider API key.
+The picker verifies the chosen text before inserting it. If a prompt changed while the picker was open, review the new preview and choose **Insert in chat** again. After an app upgrade, update and reload the unpacked extension as well. The MCP tools read regular prompts and exclude Trash, revision history, notes, and the encrypted vault. Neither integration needs a public server or a model-provider API key.
 
 ## Private prompts
 

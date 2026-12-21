@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { appDirectory, startTestServer } from "./helpers.mjs";
+import { appDirectory, localFetch, mutationHeaders, startTestServer } from "./helpers.mjs";
 const { chromium } = await import(process.env.PROMPT_KEEPER_PLAYWRIGHT_MODULE || "playwright");
 
 test("the browser extension inserts a filled prompt into the selected draft without sending it", async t => {
@@ -48,11 +48,24 @@ test("the browser extension inserts a filled prompt into the selected draft with
     }
     await picker.locator('[data-launcher-id="one"]').click();
     await picker.fill('[data-launcher-var="company"]', "Acme"); await picker.fill('[data-launcher-var="audience"]', "students");
+    if (selector === "textarea") {
+      const state = await server.state();
+      const updated = { ...state.store.prompts.find(p => p.id === "one"), content: "Research {{company}} for [AUDIENCE]. Revised." };
+      const save = await localFetch(server.base + "/api/state", {
+        method: "PUT", headers: mutationHeaders(state), body: JSON.stringify({changes:[updated]})
+      });
+      assert.equal(save.status, 200);
+      await picker.click("#launcherInsertBtn");
+      await picker.locator("#launcherMissing").filter({hasText:"Review it"}).waitFor();
+      assert.equal(await page.inputValue(selector), "Draft: ");
+      assert.equal(await picker.locator("#launcherPreview").innerText(), "Research Acme for students. Revised.");
+    }
     const closed = picker.waitForEvent("close", { timeout: 12000 });
-    await picker.getByRole("button", { name: "Insert in chat" }).click();
+    if (selector === "textarea") await picker.getByRole("button", { name: "Insert in chat" }).click();
+    else await picker.keyboard.press("Control+Enter");
     await closed;
     const content = await page.locator(selector).evaluate(el => el.value ?? el.textContent);
-    assert.match(content, /Research Acme for students/);
+    assert.match(content, /Research Acme for students\. Revised\./);
     if (selector === "textarea") assert.ok(content.startsWith("Draft: "));
     assert.equal(await page.locator("body").getAttribute("data-sent"), null);
   }

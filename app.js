@@ -945,12 +945,21 @@ async function insertLauncherPrompt() {
   const prompt = state.prompts.find(item => item.id === state.launcherId && !item.deletedAt);
   const button = $("#launcherInsertBtn");
   if (!prompt || button.hidden || button.disabled) return;
-  if (!await checkCurrent(prompt, true) || button.disabled) return;
+  const id = crypto.randomUUID(), text = launcherText(prompt);
+  const detail = JSON.stringify({ id, text });
+  // Capture the user's exact choice during the trusted click, before awaiting I/O.
+  if (document.dispatchEvent(new CustomEvent("promptKeeperPrepareInsert", { detail, cancelable: true }))) {
+    $("#launcherMissing").textContent = "Update and reload the Prompt Keeper extension, or use Copy prompt.";
+    return;
+  }
+  if (!await checkCurrent(prompt, true) || button.disabled || text !== launcherText(prompt)) {
+    document.dispatchEvent(new CustomEvent("promptKeeperCancelInsert", { detail }));
+    return;
+  }
   state.launcherBusy = true;
   updateLauncherPreview();
   try {
     const ok = await new Promise(resolve => {
-      const id = crypto.randomUUID();
       const finish = result => { clearTimeout(timer); document.removeEventListener("promptKeeperInsertResult", receive); resolve(result); };
       const timer = setTimeout(() => finish(false), 5000);
       const receive = event => {
@@ -958,7 +967,7 @@ async function insertLauncherPrompt() {
         if (result.id === id) finish(result.ok);
       };
       document.addEventListener("promptKeeperInsertResult", receive);
-      document.dispatchEvent(new CustomEvent("promptKeeperInsert", { detail: JSON.stringify({ id, text: launcherText(prompt) }) }));
+      document.dispatchEvent(new CustomEvent("promptKeeperInsert", { detail }));
     });
     if (!ok) {
       $("#launcherMissing").textContent = "Click the message box in your chat and try again, or use Copy prompt.";
