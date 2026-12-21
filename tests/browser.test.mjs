@@ -217,6 +217,26 @@ test("color filters combine with search, collections and tags and stay out of Di
   assert.equal(await page.locator(".prompt-card").count(), 3);
 });
 
+test("choosing a color at the bottom of the sidebar keeps the active row in view", async t => {
+  const prompts = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"].map((color, i) =>
+    ({ ...fixtures[1], id: "label-" + i, color, collection: "Collection " + i }));
+  const { page } = await setup(t, { prompts });
+  const option = page.locator('[data-filter-color="blue"]');
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 580 });
+    if (width === 320) await page.click("#mobileFiltersBtn");
+    await option.evaluate(el => el.scrollIntoView({ block: "end" }));
+    const top = (await option.boundingBox()).y;
+    await option.click();
+    assert.equal(await option.getAttribute("aria-pressed"), "true");
+    assert.equal((await option.boundingBox()).y, top);
+    assert.ok(await option.evaluate(el => document.activeElement === el &&
+      el.getBoundingClientRect().bottom <= el.closest(".tag-panel").getBoundingClientRect().bottom + 1));
+    await page.click("#clearColorBtn");
+    assert.equal(await page.locator(".prompt-card").count(), prompts.length);
+  }
+});
+
 test("color labels in narrow capture survive editing, duplication, Trash and restore", async t => {
   const { server, page } = await setup(t);
   await page.setViewportSize({ width: 320, height: 740 });

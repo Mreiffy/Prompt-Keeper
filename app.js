@@ -3136,7 +3136,7 @@ function setColorFilter(color) {
   state.selectedColor = color === state.selectedColor ? null : color;
   render();
   const target = color === null ? $("#colorFilterGroup > summary") : $(`[data-filter-color="${color}"]`);
-  (target?.getClientRects().length ? target : els.searchInput).focus({ preventScroll: true });
+  (target?.getClientRects().length ? target : els.searchInput).focus();
 }
 $("#clearColorBtn").onclick = () => setColorFilter(null);
 $("#colorFilters").onclick = event => {
