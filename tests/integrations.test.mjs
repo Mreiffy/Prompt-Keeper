@@ -36,6 +36,7 @@ test("the copied MCP configuration runs read-only prompt discovery, rendering, a
   const server = await startTestServer();
   t.after(() => server.stop());
   const state = await server.state();
+  state.store.prompts[0].color = "purple";
   state.store.prompts[1].deletedAt = new Date().toISOString();
   const command = "  printf '%s' '[A-Z]' '{{.Names}}'\n";
   state.store.prompts.push({ id: "three", title: "Print literally", collection: "Terminal commands", content: command });
@@ -52,6 +53,7 @@ test("the copied MCP configuration runs read-only prompt discovery, rendering, a
   const [init, listed, searched] = call([["initialize", {protocolVersion:"2025-06-18"}],["prompts/list", {}],["tools/call", {name:"search_prompts", arguments:{query:"company"}}]]);
   assert.equal(init.result.protocolVersion,"2025-06-18");
   assert.equal(listed.result.prompts.length,1);
+  assert.doesNotMatch(JSON.stringify([listed.result, searched.result]), /purple|\bcolor\b/i);
   const setAccess = async (mode, ids = []) => {
     const result = await fetch(server.base + "/api/agent-access", { method:"PUT", headers:mutationHeaders(saved), body:JSON.stringify({mode,ids}) });
     assert.equal(result.status, 200);
@@ -76,6 +78,7 @@ test("the copied MCP configuration runs read-only prompt discovery, rendering, a
   const [templated, filled, trashed] = call([["prompts/get",{name:prompt.name,arguments:values}],["tools/call",{name:"get_prompt",arguments:{id:"one",values}}],["tools/call",{name:"get_prompt",arguments:{id:"two"}}]]);
   assert.match(templated.result.messages[0].content.text,/Research Acme for readers/);
   assert.equal(filled.result.content[0].text, templated.result.messages[0].content.text);
+  assert.doesNotMatch(JSON.stringify([filled.result, templated.result]), /purple|\bcolor\b/i);
   assert.equal(trashed.result.isError, true);
   assert.ok(!JSON.stringify([listed,searched,templated,filled]).includes("First note"));
 
