@@ -151,6 +151,7 @@ const state = {
 
 const DRAFT_KEY = `promptKeeper.draft.${crypto.randomUUID()}`;
 const LAUNCHER_MODE = new URLSearchParams(location.search).get("launcher") === "1";
+const INSERT_MODE = LAUNCHER_MODE && new URLSearchParams(location.search).has("insert");
 if (LAUNCHER_MODE) {
   document.body.classList.add("launcher-mode");
   $("#launcherDialog").append($("#appFooter"));
@@ -959,7 +960,7 @@ function updateLauncherPreview() {
   $("#launcherCopyBtn").disabled = Boolean(missing.length) || !prompt.content.trim() || state.launcherBusy;
   $("#launcherInsertBtn").disabled = $("#launcherCopyBtn").disabled;
   if (!prompt.content.trim()) $("#launcherMissing").textContent = "Open this item in the library to add text.";
-  else if (!missing.length && !$("#launcherInsertBtn").hidden) $("#launcherMissing").textContent = "Ready to insert";
+  else if (!missing.length && INSERT_MODE) $("#launcherMissing").textContent = $("#launcherInsertBtn").hidden ? "Connecting to chat…" : "Ready to insert";
 }
 
 function selectLauncherPrompt(id, values = Object.create(null)) {
@@ -978,7 +979,11 @@ function selectLauncherPrompt(id, values = Object.create(null)) {
 async function insertLauncherPrompt() {
   const prompt = state.prompts.find(item => item.id === state.launcherId && !item.deletedAt);
   const button = $("#launcherInsertBtn");
-  if (!prompt || button.hidden || button.disabled) return;
+  if (!prompt || button.disabled) return;
+  if (button.hidden) {
+    $("#launcherMissing").textContent = "Wait for Insert in chat or choose Copy prompt.";
+    return;
+  }
   const id = crypto.randomUUID(), text = launcherText(prompt);
   const detail = JSON.stringify({ id, text });
   // Capture the user's exact choice during the trusted click, before awaiting I/O.
@@ -2644,11 +2649,12 @@ $("#launcherBackBtn").addEventListener("click", () => { state.launcherId = ""; $
 $("#launcherVariables").addEventListener("input", event => { if (event.target.dataset.launcherVar) { state.launcherValues[event.target.dataset.launcherVar] = event.target.value; updateLauncherPreview(); } });
 $("#launcherCopyBtn").addEventListener("click", copyLauncherPrompt);
 $("#launcherInsertBtn").addEventListener("click", insertLauncherPrompt);
-if (LAUNCHER_MODE && new URLSearchParams(location.search).has("insert")) {
+if (INSERT_MODE) {
   document.addEventListener("promptKeeperInsertReady", () => {
     $("#launcherInsertBtn").hidden = false;
     $("#launcherCopyBtn").classList.remove("primary");
     $("#launcherLibraryBtn").hidden = true;
+    updateLauncherPreview();
   }, { once: true });
   document.dispatchEvent(new Event("promptKeeperCheckInsert"));
 }
@@ -2656,8 +2662,9 @@ $("#launcherDialog").addEventListener("cancel", event => { if (LAUNCHER_MODE) { 
 $("#launcherDialog").addEventListener("keydown", event => {
   if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
     event.preventDefault();
-    if ($("#launcherInsertBtn").hidden) void copyLauncherPrompt();
-    else void insertLauncherPrompt();
+    // A slow extension handshake must never turn Insert into a clipboard write.
+    if (INSERT_MODE) void insertLauncherPrompt();
+    else void copyLauncherPrompt();
   }
 });
 window.addEventListener("promptKeeperLauncherShown", () => {

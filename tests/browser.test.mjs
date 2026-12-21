@@ -495,6 +495,25 @@ test("automated accessibility checks cover library, editor, settings, and mobile
   await page.setViewportSize({ width: 390, height: 844 }); await t.test("mobile", () => audit("mobile"));
 });
 
+test("the insert shortcut does not copy or run later while the extension is connecting", async t => {
+  const { page, server } = await setup(t);
+  await page.goto(server.base + "/?launcher=1&insert=test");
+  await page.click('[data-launcher-id="two"]');
+  await page.evaluate(() => navigator.clipboard.writeText("Keep this clipboard"));
+  await page.keyboard.press("Control+Enter");
+  await textIncludes(page, "#launcherMissing", "Wait for");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Keep this clipboard");
+  await page.evaluate(() => document.dispatchEvent(new Event("promptKeeperInsertReady")));
+  await textIncludes(page, "#launcherMissing", "Ready to insert");
+  assert.equal((await server.state()).store.prompts.find(p=>p.id==="two").useCount, 0);
+  await page.setViewportSize({width:320, height:740});
+  assert.ok(await page.locator("#launcherPromptView").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.ok(await page.locator("#launcherInsertBtn").evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+  await page.click("#launcherCopyBtn");
+  await textIncludes(page, "#launcherMissing", "Copied");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), fixtures[1].content);
+});
+
 test("quick launcher searches, fills variables, copies, and supports keyboard and small screens", async t => {
   const { page, server, errors } = await setup(t, { audit: true });
   await page.keyboard.press("Control+k"); await page.waitForSelector("#launcherDialog[open]");

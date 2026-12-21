@@ -60,10 +60,17 @@ test("the browser extension inserts a filled prompt into the selected draft with
       assert.equal(await page.inputValue(selector), "Draft: ");
       assert.equal(await picker.locator("#launcherPreview").innerText(), "Research Acme for students. Revised.");
     }
-    const closed = picker.waitForEvent("close", { timeout: 12000 });
-    if (selector === "textarea") await picker.getByRole("button", { name: "Insert in chat" }).click();
-    else await picker.keyboard.press("Control+Enter");
-    await closed;
+    const insert = picker.getByRole("button", { name: "Insert in chat" });
+    await insert.waitFor({timeout:15000});
+    try {
+      await Promise.all([
+        picker.waitForEvent("close", { timeout: 12000 }),
+        selector === "textarea" ? insert.click() : picker.keyboard.press("Control+Enter"),
+      ]);
+    } catch (error) {
+      const status = await picker.locator("#launcherMissing").textContent({timeout:1000}).catch(() => "picker closed");
+      throw new Error(`Insertion into ${selector} did not finish (${status}).`, { cause:error });
+    }
     const content = await page.locator(selector).evaluate(el => el.value ?? el.textContent);
     assert.match(content, /Research Acme for students\. Revised\./);
     if (selector === "textarea") assert.ok(content.startsWith("Draft: "));

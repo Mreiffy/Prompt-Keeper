@@ -358,6 +358,11 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 #launcherVariables input { font-size: 13px; }
 #launcherPreview { margin: 15px 20px; max-height: min(260px, 35dvh); overflow-y: auto; }
 .launcher-copy-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--line); position: sticky; bottom: 0; background: var(--surface); }
+@media (max-width: 500px) {
+  .launcher-copy-footer:has(#launcherInsertBtn:not([hidden])) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 14px; }
+  #launcherMissing { grid-column: 1 / -1; }
+  .launcher-copy-footer .btn { padding-inline: 6px; font-size: 12px; }
+}
 .launcher-mode { background: var(--surface); }
 .launcher-mode .app-shell, .launcher-mode .skip-link { display: none; }
 .launcher-mode #launcherDialog { width: 100%; height: 100dvh; max-height: 100dvh; max-width: 100%; margin: 0; border: 0; border-radius: 0; box-shadow: none; }
