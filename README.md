@@ -125,6 +125,10 @@ For certificate-backed builds, run `python3 desktop/release.py macos` on a Mac w
 
 ## Verification
 
+For a staging review, use a fresh checkout of `develop` and a separate browser profile. Run `npm start -- --open` from the checkout with `PROMPT_KEEPER_PORT` set to an unused port such as `5189` and `PROMPT_KEEPER_DATA_DIR` set to an empty directory. Confirm the build in **Workspace settings**. Load the checkout’s `extension` folder in the test profile, set the same port in its options and use a browser code from that staging window. Use sample prompts and a disposable vault. The installed desktop library can stay on its usual port.
+
+Before building downloads, check the version in `package.json`, the lockfile, the extension manifest and the macOS plist. The integration test checks that these agree, including the macOS build number. The hosted banks service has its own release cycle.
+
 `npm test` runs isolated server/security/storage/backup regressions using only Node. For browser QA, run `npm ci`, `npx playwright install chromium`, then `npm run test:browser`. Dev-only dependencies are pinned in the lockfile; the app itself still starts with plain Node. Node 22 may print an experimental SQLite API warning; its SQLite module is unflagged starting with [Node 22.13](https://nodejs.org/en/blog/release/v22.13.0).
 
 Tests use disposable stores and fake CLI executables. They never run paid models or modify the installed prompt library. Browser tests cover reload persistence, actual browser clipboard copying, import/export, history, builder/refinement, Trash, save failures, conflicting windows, responsive layouts, and automated accessibility checks. Screenshots default to `/tmp/prompt-keeper-qa`.

@@ -1,8 +1,21 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { checkForUpdate, installedRelease } from "../release.mjs";
 import { appDirectory, callMcp, fixtures, mutationHeaders, localFetch as fetch, startTestServer } from "./helpers.mjs";
+
+test("the desktop bundle, extension and lockfile agree with the installed version", async () => {
+  const { version, build } = installedRelease;
+  const read = file => readFile(path.join(appDirectory, file), "utf8");
+  const lock = JSON.parse(await read("package-lock.json"));
+  const plist = await read("desktop/Info.plist");
+  assert.equal(lock.version, version);
+  assert.equal(lock.packages[""].version, version);
+  assert.equal(JSON.parse(await read("extension/manifest.json")).version, version);
+  assert.equal(plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/)?.[1], version);
+  assert.equal(plist.match(/<key>CFBundleVersion<\/key>\s*<string>([^<]+)<\/string>/)?.[1], String(build));
+});
 
 test("update checks compare stable GitHub versions numerically and handle unavailable releases", async () => {
   const [major, minor] = installedRelease.version.split(".").map(Number);
