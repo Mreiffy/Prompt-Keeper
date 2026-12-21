@@ -20,6 +20,8 @@ This should feel like a native Mac split-view workbench for people who treat pro
 - **Scale:** 11-12px meta, 13px labels, 14-16px body, 16px list titles, 27px editor title on desktop.
 
 ## Color
+- A personal label pairs a named swatch with each colored item in the list. Keep the collection dot, favorite star and selected row treatment independent. Preserve the full accessible name when a compact detail view has room for only the swatch.
+- The palette offers eight named colors and a **No color** action. Mark the current choice with a check, support arrow keys and return focus on dismissal. Keep **Colors** out of the sidebar until there are labels to filter.
 - **Approach:** Native Apple neutrals with system blue as the primary action color.
 - **Shell:** #f8fafb with #e6eaee separators.
 - **Surface:** #ffffff, #f5f7f9, #eff5ff for selected rows.
@@ -37,7 +39,7 @@ This should feel like a native Mac split-view workbench for people who treat pro
 ## Layout
 - **Approach:** Native split view with vertical separators and a clear editor-first reading path.
 - **Desktop:** Three panes: 200px source filters, 328px prompt index, and a broad document workspace. The index progressively renders 60 prompts at a time while search covers the full library.
-- **Mobile:** A library-first screen with horizontal view navigation. Selecting a prompt opens a dedicated workspace with a back action. Collection/tag filters expand on demand.
+- On narrow screens, open the library first with horizontal view navigation. Selecting a prompt opens a dedicated workspace with a back action. Collection, color and tag filters expand on demand.
 - **Radius:** 4-8px. Use separators and unframed sections instead of nested cards.
 
 ## Product Rules

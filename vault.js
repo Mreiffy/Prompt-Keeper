@@ -1,4 +1,5 @@
 import { appFetch as fetch } from "./browser-access.js";
+import { cleanColor, colorBadge, colorField, colorName, promptColors, setButtonColor } from "./prompt-colors.js";
 import {
   createVault, deviceAvailable, deviceBinding, disableDevice, enableDevice,
   openDraft, openEntries, sealDraft, sealEntries, unlockWithDevice, unlockWithSecret, wrapVaultKey,
@@ -13,6 +14,7 @@ const backupFormat = "prompt-keeper-private-vault";
 export function setupVault({ copyText, confirmAction, downloadJson }) {
   const dialog = byId("vaultDialog"), controls = byId("vaultControls");
   const auth = byId("vaultAuth"), editor = byId("vaultEditor"), list = byId("vaultList");
+  const colorButton = byId("vaultColorBtn"), colorFilter = byId("vaultColorFilter");
   const secret = byId("vaultSecret"), confirmation = byId("vaultConfirm");
   const oldSecret = byId("vaultCurrent"), credentialFields = [oldSecret, secret, confirmation];
   const deviceUnlock = byId("vaultDeviceUnlock"), deviceSetup = byId("vaultDeviceSetup");
@@ -64,6 +66,8 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     clearSecrets();
     title.value = content.value = "";
     list.replaceChildren();
+    colorFilter.replaceChildren();
+    colorFilter.hidden = true;
     byId("vaultBackupOptions").open = false;
     byId("vaultBackupFile").value = "";
     editor.hidden = auth.hidden = byId("vaultWorkspace").hidden = true;
@@ -83,7 +87,8 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
   function dirty() {
     if (!current?.key || editor.hidden) return false;
     const original = current.entries.find(item => item.id === current.editId);
-    return title.value !== (original?.title || "") || content.value !== (original?.content || "");
+    return title.value !== (original?.title || "") || content.value !== (original?.content || "") ||
+      colorButton.value !== cleanColor(original?.color);
   }
   function clearDraft(draft) {
     if (!draft) return;
@@ -107,7 +112,7 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     const pending = "Unsaved changes";
     status(pending);
     const change = ++draft.change;
-    const values = { id: draft.id, base: draft.base, title: title.value, content: content.value };
+    const values = { id: draft.id, base: draft.base, title: title.value, content: content.value, ...colorField(colorButton.value) };
     lastDraftWrite = sealDraft(view.vault.id, view.key, values).then(box => {
       if (change !== draft.change) return true;
       // A second window may have resumed the same draft. Keep both edits.
@@ -224,20 +229,34 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     view.vault = vault;
     view.revision = record.revision;
   }
+  colorFilter.addEventListener("change", () => {
+    if (!current?.key) return;
+    current.filterColor = colorFilter.value === "all" ? null : colorFilter.value;
+    showList(current);
+  });
   function showList(view) {
     // A capture window should only show the selection being reviewed.
     if (byId("vaultWorkspace").hasAttribute("data-capture")) return;
+    const colors = new Set([...view.entries, ...view.drafts].map(item => cleanColor(item.color)));
+    if (colors.size < 2 || !colors.has(view.filterColor)) view.filterColor = null;
+    colorFilter.hidden = colors.size < 2;
+    colorFilter.replaceChildren(new Option("All colors", "all"), ...[...promptColors, ""]
+      .filter(color => colors.has(color)).map(color => new Option(colorName(color), color)));
+    colorFilter.value = view.filterColor ?? "all";
+    const visible = item => view.filterColor === null || view.filterColor === cleanColor(item.color);
     byId("vaultEmpty").hidden = view.entries.length + view.drafts.length > 0;
-    list.replaceChildren(...view.entries.map(item => {
+    list.replaceChildren(...view.entries.filter(visible).map(item => {
       const button = document.createElement("button");
       button.type = "button"; button.dataset.id = item.id;
       button.textContent = item.title;
+      button.insertAdjacentHTML("beforeend", colorBadge(item.color));
       button.setAttribute("aria-pressed", String(item.id === view.editId));
       return button;
-    }), ...view.drafts.map(draft => {
+    }), ...view.drafts.filter(visible).map(draft => {
       const button = document.createElement("button");
       button.type = "button"; button.dataset.draft = draft.slot;
       button.textContent = "Resume draft · " + (draft.title || "Untitled prompt");
+      button.insertAdjacentHTML("beforeend", colorBadge(draft.color));
       return button;
     }));
   }
@@ -249,6 +268,7 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     };
     title.value = recovered?.title ?? entry?.title ?? "";
     content.value = recovered?.content ?? entry?.content ?? "";
+    setButtonColor(colorButton, recovered ? recovered.color : entry?.color);
     byId("vaultDelete").hidden = !entry;
     byId("vaultDiscard").hidden = !recovered;
     editor.hidden = false;
@@ -301,7 +321,7 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
           const draft = await openDraft(view.vault.id, key, JSON.parse(stored));
           if (current !== view) return;
           const original = entries.find(entry => entry.id === draft.id);
-          if (original && original.title === draft.title && original.content === draft.content) {
+          if (original && original.title === draft.title && original.content === draft.content && cleanColor(original.color) === cleanColor(draft.color)) {
             if (localStorage.getItem(slot) === stored) localStorage.removeItem(slot);
           } else view.drafts.push({ ...draft, slot, stored });
         } catch { if (current === view) status("A recovery draft could not be opened.", true); }
@@ -495,10 +515,11 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
   editor.addEventListener("submit", event => {
     event.preventDefault();
     run(async view => {
-      const entry = { id: view.draft.id, title: title.value.trim(), content: content.value };
+      const entry = { id: view.draft.id, title: title.value.trim(), content: content.value, ...colorField(colorButton.value) };
       if (!entry.title || !entry.content.trim()) throw new Error("Enter a name and prompt.");
       const entries = view.editId ? view.entries.map(item => item.id === view.editId ? entry : item) : [...view.entries, entry];
       await writeEntries(view, entries);
+      if (view.filterColor !== cleanColor(entry.color)) view.filterColor = null;
       if (current === view) { status("Private prompt saved."); finishEditing(view); }
     });
   });

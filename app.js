@@ -3,11 +3,14 @@ import { appFetch as fetch, initializeLocalAccess } from "./browser-access.js";
 import { commandCollection, extractVariables, isCommand, itemText, itemVariables, inputControl, inputOptions } from "./template.js";
 import { setupSharedBanks } from "./shared.js";
 import { setupVault } from "./vault.js";
+import { cleanColor, colorBadge, colorField, colorName, promptColors, setButtonColor, setupColorPicker } from "./prompt-colors.js";
 
 await initializeLocalAccess();
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+
+const pickColor = setupColorPicker();
 
 const els = {
   useModeBtn: $("#useModeBtn"), editorToolbar: $("#editorToolbar"), useTags: $("#useTags"),
@@ -110,6 +113,7 @@ const state = {
   search: "",
   selectedTags: new Set(),
   selectedCollection: "",
+  selectedColor: null, // null includes all items, "" matches only unlabeled ones.
   mode: "library",
   view: "all",
   sort: "smart",
@@ -277,15 +281,17 @@ function persistDraft() {
   }
 }
 
-// A copy changes counters, never the user's text. Rebase those increments even
-// when the other window edited, trashed, or used the same prompt.
-function mergeUsage(base, local, remote) {
+// Color and copy counts can change independently of a text edit in another window.
+// Two different color choices still need a user decision.
+function mergeMetadata(base, local, remote) {
   if (!base || !local || !remote) return null;
-  const withoutUsage = ({ useCount, lastUsedAt, ...fields }) => JSON.stringify(fields);
-  const original = withoutUsage(base);
-  const chosen = withoutUsage(local) === original ? remote : withoutUsage(remote) === original ? local : null;
+  if (local.color !== base.color && remote.color !== base.color && local.color !== remote.color) return null;
+  const withoutMetadata = ({ useCount, lastUsedAt, color, ...fields }) => JSON.stringify(fields);
+  const original = withoutMetadata(base);
+  const chosen = withoutMetadata(local) === original ? remote : withoutMetadata(remote) === original ? local : null;
   if (!chosen) return null;
-  return { ...chosen, useCount: remote.useCount + Math.max(0, local.useCount - base.useCount),
+  return { ...chosen, color: local.color !== base.color ? local.color : remote.color,
+    useCount: remote.useCount + Math.max(0, local.useCount - base.useCount),
     lastUsedAt: local.lastUsedAt > remote.lastUsedAt ? local.lastUsedAt : remote.lastUsedAt };
 }
 
@@ -299,7 +305,7 @@ function mergePrompts(base, local, remote) {
     if (same(l, b)) { if (r) prompts.push(r); }
     else if (same(r, b)) { if (l) prompts.push(l); }
     else {
-      const merged = mergeUsage(b, l, r);
+      const merged = mergeMetadata(b, l, r);
       if (merged) prompts.push(merged);
       else if (same(l, r)) { if (l) prompts.push(l); }
       else { if (r) prompts.push(r); if (l) conflicts.push(l); }
@@ -446,7 +452,7 @@ function matchesTerms(prompt, terms, includeNotes = false) {
   return terms.every(term => entry.text.includes(term) || (includeNotes && entry.notes.includes(term)));
 }
 
-function filterPrompts() {
+function filterPrompts(colorCounts) {
   const terms = state.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return sortedPrompts(
     state.prompts.filter((prompt) => {
@@ -460,7 +466,10 @@ function filterPrompts() {
           if (!prompt.tags.includes(tag)) return false;
         }
       }
-      return matchesTerms(prompt, terms, true);
+      if (!matchesTerms(prompt, terms, true)) return false;
+      const color = cleanColor(prompt.color);
+      if (colorCounts) colorCounts.set(color, (colorCounts.get(color) || 0) + 1);
+      return state.selectedColor === null || state.selectedColor === color;
     }),
   );
 }
@@ -838,7 +847,7 @@ function renderLauncherResults() {
     state.launcherIndex = -1;
     $("#launcherStatus").textContent = "Shortcut in use by multiple items. Choose one or rename it in Edit.";
   }
-  $("#launcherResults").innerHTML = matches.map((prompt, index) => `<div id="launcher-result-${index}" role="option" aria-selected="${index === state.launcherIndex}" data-launcher-id="${escapeHtml(prompt.id)}"><span class="launcher-result-icon">${icon(prompt.pinned ? "pin" : prompt.favorite ? "star" : "file-text")}</span><div><strong>${escapeHtml(prompt.title)}</strong><p>${prompt.shortcut ? escapeHtml(prompt.shortcut) + " · " : ""}${escapeHtml(prompt.collection)}${prompt.tags.length ? ` · ${escapeHtml(prompt.tags.join(", "))}` : ""}</p></div>${icon("chevron-right")}</div>`).join("");
+  $("#launcherResults").innerHTML = matches.map((prompt, index) => `<div id="launcher-result-${index}" role="option" aria-selected="${index === state.launcherIndex}" data-launcher-id="${escapeHtml(prompt.id)}"><span class="launcher-result-icon">${icon(prompt.pinned ? "pin" : prompt.favorite ? "star" : "file-text")}</span><div><strong>${escapeHtml(prompt.title)}</strong><p>${prompt.shortcut ? escapeHtml(prompt.shortcut) + " · " : ""}${escapeHtml(prompt.collection)}${prompt.tags.length ? ` · ${escapeHtml(prompt.tags.join(", "))}` : ""}</p></div>${colorBadge(prompt.color)}${icon("chevron-right")}</div>`).join("");
   $("#launcherSearch").setAttribute("aria-expanded", String(Boolean(matches.length)));
   if (matches.length && state.launcherIndex >= 0) $("#launcherSearch").setAttribute("aria-activedescendant", `launcher-result-${state.launcherIndex}`);
   else $("#launcherSearch").removeAttribute("aria-activedescendant");
@@ -1072,7 +1081,7 @@ async function reviewBackup(id) {
     $("#backupReviewSummary").textContent = onlyHistory ? `${revisions(missing)} to recover · Current prompts unchanged` : summary.join(" · ");
     const labels = { add: "Restore", change: "Change", trash: "Move to Trash", history: "" };
     $("#backupReviewPrompts").innerHTML = payload.prompts.filter(p => p.status !== "unchanged" || p.skippedShortcut).map(p => {
-      const label = [labels[p.status], p.missingRevisions && "+" + revisions(p.missingRevisions),
+      const label = [labels[p.status], p.colorChange?.map(colorName).join(" → "), p.missingRevisions && "+" + revisions(p.missingRevisions),
         p.skippedShortcut && "Skip " + p.skippedShortcut, p.keptShortcut && "Keep " + p.keptShortcut].filter(Boolean).join(" · ");
       return `<div><span>${escapeHtml(p.title)}</span><small>${escapeHtml(label)}</small></div>`;
     }).join("") || '<p class="muted">All prompt content and revisions already match this backup.</p>';
@@ -1344,11 +1353,26 @@ function renderFilters() {
       .join("") || `<div class="no-vars">No collections</div>`;
 }
 
+function renderColorFilters(counts) {
+  const selected = state.selectedColor;
+  const available = promptColors.filter(color => counts.has(color) || selected === color);
+  $("#colorFilterGroup").hidden = !available.length && selected === null;
+  $("#colorFilterSummary").textContent = selected === null ? String(available.length) : colorName(selected);
+  $("#clearColorBtn").hidden = selected === null;
+  if (counts.has("") || selected === "") available.push("");
+  $("#colorFilters").innerHTML = available.map(color => `
+    <button class="tag-btn ${selected === color ? "active" : ""}" type="button" aria-pressed="${selected === color}" data-filter-color="${color}">
+      <span class="tag-label"><span class="color-dot" data-prompt-color="${color}"></span>${colorName(color)}</span>
+      <span class="count-pill">${counts.get(color) || 0}</span>
+    </button>`).join("");
+}
+
 function resetFilters({ view = "all" } = {}) {
   state.listLimit = 60;
   state.search = "";
   state.selectedTags.clear();
   state.selectedCollection = "";
+  state.selectedColor = null;
   state.view = view;
   els.searchInput.value = "";
   localStorage.setItem("promptKeeper.selectedCollection", "");
@@ -1376,6 +1400,10 @@ function makeCard(prompt) {
       <button class="card-select" type="button" aria-label="Open ${escapeHtml(prompt.title)}"></button>
       <span class="card-top">
         <span class="card-title">${escapeHtml(prompt.title)}</span>
+        ${prompt.deletedAt ? colorBadge(prompt.color) : `
+          <button class="card-color" type="button" title="${prompt.color ? "Change color" : "Set color"}" aria-label="Color for ${escapeHtml(prompt.title)}, ${colorName(prompt.color)}" aria-haspopup="dialog" aria-controls="colorPicker">
+            ${colorBadge(prompt.color) || icon("palette")}
+          </button>`}
         ${prompt.favorite ? icon("star", "star-icon") : ""}
       </span>
       <span class="card-body">${escapeHtml(prompt.content || "Empty prompt")}</span>
@@ -1417,7 +1445,7 @@ function renderList() {
   els.newPromptBtn.querySelector("span").textContent = commands ? "New command" : "New prompt";
   els.emptyNewBtn.querySelector("span").textContent = commands ? "New command" : "New prompt";
   els.emptyState.querySelector("h2").textContent = commands ? "Select a command" : "Select a prompt";
-  const filters = [state.search.trim(), state.selectedCollection, ...[...state.selectedTags].map(tag => `#${tag}`)].filter(Boolean);
+  const filters = [state.search.trim(), state.selectedCollection, state.selectedColor !== null && colorName(state.selectedColor), ...[...state.selectedTags].map(tag => `#${tag}`)].filter(Boolean);
   els.activeFilters.textContent = filters.join(" · ");
   els.activeFilters.hidden = !filters.length;
   els.resetFiltersBtn.hidden = !filters.length;
@@ -1431,6 +1459,7 @@ function renderList() {
   els.foundryToggleBtn.classList.toggle("active", state.mode === "foundry");
 
   if (state.mode === "foundry") {
+    $("#colorFilterGroup").hidden = true;
     visibleCards.clear();
     renderSuggestionList();
     return;
@@ -1439,7 +1468,9 @@ function renderList() {
   els.listTitle.textContent = ({all:"All prompts",favorites:"Favorites",recent:"Recently used",commands:commandCollection,trash:"Trash"})[state.view] || "All prompts";
   els.backToLibraryBtn.querySelector("span").textContent = els.listTitle.textContent;
   els.sortSelect.hidden = state.view === "recent" || state.view === "trash";
-  const prompts = filterPrompts();
+  const colorCounts = new Map();
+  const prompts = filterPrompts(colorCounts);
+  renderColorFilters(colorCounts);
   if (!state.editing && !prompts.some((p) => p.id === state.selectedId)) {
     state.selectedId = prompts[0]?.id || "";
     state.variables = Object.create(null);
@@ -1667,12 +1698,14 @@ function renderDetail() {
   els.improvePromptBtn.hidden = command;
   els.useTitle.textContent = prompt.title;
   renderAgentVisibility();
-  els.useMeta.innerHTML = `<span class="collection-label"><span class="collection-dot" data-color="${collectionColor(prompt.collection)}"></span>${escapeHtml(cleanCollection(prompt.collection))}</span>`;
+  els.useMeta.innerHTML = `<span class="collection-label"><span class="collection-dot" data-color="${collectionColor(prompt.collection)}"></span>${escapeHtml(cleanCollection(prompt.collection))}</span>${deleted ? colorBadge(prompt.color) : ""}`;
   renderAuditDates(prompt);
   els.useTags.innerHTML = prompt.tags.map((tag) => `<span class="chip">${escapeHtml(tag)}</span>`).join("");
   els.useTags.hidden = !prompt.tags.length;
   els.trashNotice.hidden = !deleted;
   els.editToggleBtn.hidden = deleted;
+  setButtonColor($("#promptColorBtn"), prompt.color);
+  $("#promptColorBtn").hidden = deleted;
   els.favoriteBtn.hidden = deleted;
   els.promptMenu.hidden = deleted;
   els.editorToolbar.hidden = deleted;
@@ -1757,7 +1790,10 @@ function renderAgentVisibility() {
   const capture = agentVisibility({ kind: $("#captureType").value });
   $("#captureVisibility").textContent = capture === "Visible to MCP agents" ? capture + " after saving" : capture;
   const launched = state.prompts.find(p => p.id === state.launcherId);
-  if (launched) $("#launcherPromptCollection").textContent = launched.collection + " · " + agentVisibility(launched);
+  if (launched) {
+    $("#launcherPromptCollection").textContent = [launched.collection, cleanColor(launched.color) && colorName(launched.color),
+      agentVisibility(launched)].filter(Boolean).join(" · ");
+  }
 }
 
 function configureCapture() {
@@ -1861,19 +1897,20 @@ function capturePrompt(event) {
   if (!title || !content.trim()) { showToast(command ? "Add a name and command first." : "Add a title and prompt first."); return; }
   if ($("#similarNotice").hidden && similarPrompt()) { showSimilar(); return; }
   captureAction = privatePrompt ? "private" : "save";
+  const color = $("#captureColorBtn").value;
   els.captureDialog.close();
   els.captureForm.reset();
   if (privatePrompt) {
     if (captured) $("#vaultDialog").addEventListener("close", closeCaptureWindow, { once: true });
-    vault.capture({ title, content }, { closeOnFinish: captured });
+    vault.capture({ title, content, ...colorField(color) }, { closeOnFinish: captured });
     return;
   }
-  addLibraryItem(title, content, command);
+  addLibraryItem(title, content, command, color);
 }
 
-function addLibraryItem(title, content, command) {
+function addLibraryItem(title, content, command, color) {
   const now = nowIso();
-  const prompt = { id: uid(), title, content, collection: command ? commandCollection : "General", tags: [], notes: "", favorite: false, createdAt: now, updatedAt: now, lastUsedAt: "", useCount: 0, versions: [], deletedAt: "" };
+  const prompt = { id: uid(), title, content, ...colorField(color), collection: command ? commandCollection : "General", tags: [], notes: "", favorite: false, createdAt: now, updatedAt: now, lastUsedAt: "", useCount: 0, versions: [], deletedAt: "" };
   state.prompts.unshift(prompt);
   state.selectedId = prompt.id;
   state.mode = "library";
@@ -1930,6 +1967,7 @@ function importSuggestion(id = state.selectedSuggestionId) {
   els.searchInput.value = "";
   state.selectedTags.clear();
   state.selectedCollection = "";
+  state.selectedColor = null;
   state.selectedId = prompt.id;
   state.variables = Object.create(null);
   localStorage.setItem("promptKeeper.mode", state.mode);
@@ -2195,6 +2233,7 @@ async function importStore(file) {
     ...(prompt.kind === "command" ? {kind: "command"} : {}),
     notes: cleanString(prompt.notes).slice(0, 20000),
     favorite: Boolean(prompt.favorite),
+    ...colorField(prompt.color),
     pinned: Boolean(prompt.pinned),
     shortcut: typeof prompt.shortcut === "string" && /^\/[a-z0-9_-]{1,32}$/.test(prompt.shortcut) ? prompt.shortcut : "",
     createdAt: prompt.createdAt || nowIso(),
@@ -2827,6 +2866,32 @@ els.favoriteBtn.addEventListener("click", () => {
   scheduleSave();
 });
 
+function choosePromptColor(button, prompt) {
+  if (!prompt || prompt.deletedAt) return;
+  const id = prompt.id;
+  pickColor(button, prompt.color, color => {
+    const current = state.prompts.find(item => item.id === id);
+    if (!current || current.deletedAt) return;
+    updatePrompt(id, { color: color || undefined });
+    // Keep the current prompt and any filled inputs in view after relabeling.
+    if (id === state.selectedId) {
+      setButtonColor($("#promptColorBtn"), color);
+      if (state.selectedColor !== null && color !== state.selectedColor) {
+        state.selectedColor = null;
+        showToast("Color filter cleared to keep this item in view");
+      }
+    }
+    renderList();
+    hydrateIcons();
+    scheduleSave();
+    if (button.classList.contains("card-color")) {
+      const replacement = els.promptList.querySelector(`[data-prompt-id="${CSS.escape(id)}"] .card-color`);
+      (replacement || els.searchInput).focus({ preventScroll: true });
+    }
+  });
+}
+$("#promptColorBtn").onclick = event => choosePromptColor(event.currentTarget, selectedPrompt());
+
 $("#pinInput").addEventListener("change", event => {
   updatePrompt(state.selectedId, { pinned: event.target.checked });
   scheduleSave();
@@ -3033,6 +3098,7 @@ els.viewFilters.addEventListener("click", (event) => {
   els.searchInput.value = "";
   state.selectedTags.clear();
   state.selectedCollection = "";
+  state.selectedColor = null;
   state.editing = false;
   localStorage.removeItem("promptKeeper.selectedCollection");
   if (button.dataset.view === "foundry") {
@@ -3064,6 +3130,20 @@ els.collectionFilters.addEventListener("click", (event) => {
   els.collectionFilters.querySelector(`[data-collection="${CSS.escape(collection)}"]`)?.focus({ preventScroll: true });
 });
 
+function setColorFilter(color) {
+  state.editing = false;
+  state.listLimit = 60;
+  state.selectedColor = color === state.selectedColor ? null : color;
+  render();
+  const target = color === null ? $("#colorFilterGroup > summary") : $(`[data-filter-color="${color}"]`);
+  (target?.getClientRects().length ? target : els.searchInput).focus();
+}
+$("#clearColorBtn").onclick = () => setColorFilter(null);
+$("#colorFilters").onclick = event => {
+  const button = event.target.closest("[data-filter-color]");
+  if (button) setColorFilter(button.dataset.filterColor);
+};
+
 els.tagFilters.addEventListener("click", (event) => {
   const button = event.target.closest("[data-tag]");
   if (!button) return;
@@ -3076,6 +3156,12 @@ els.tagFilters.addEventListener("click", (event) => {
 });
 
 els.promptList.addEventListener("click", (event) => {
+  const colorButton = event.target.closest(".card-color");
+  if (colorButton) {
+    const id = colorButton.closest("[data-prompt-id]").dataset.promptId;
+    choosePromptColor(colorButton, state.prompts.find(item => item.id === id));
+    return;
+  }
   const copyPromptButton = event.target.closest("[data-copy-prompt-id]");
   if (copyPromptButton) {
     copyPromptById(copyPromptButton.dataset.copyPromptId).catch((error) => showToast(error.message));

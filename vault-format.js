@@ -1,3 +1,5 @@
+import { colorField } from "./prompt-colors.js";
+
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 function encoded(value, bytes) {
@@ -41,7 +43,7 @@ export function mergePrivateEntries(existing, incoming) {
     const text = signature(entry);
     if (ids.has(entry.id) && contents.has(text)) continue;
     const id = ids.has(entry.id) ? crypto.randomUUID() : entry.id;
-    merged.push({ id, title: entry.title, content: entry.content });
+    merged.push({ id, title: entry.title, content: entry.content, ...colorField(entry.color) });
     ids.add(id);
     contents.add(text);
   }

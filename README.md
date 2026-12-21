@@ -66,6 +66,12 @@ Titles and text are encrypted with AES-256-GCM before being sent to the local se
 
 ## Library
 
+**Color a prompt or command.** Choose the palette beside its name, or hover over a library row and click the palette. Choose one of eight named colors. Select the label again to change it or choose **No color** to remove it. The same choice is available when creating a prompt and when editing an unlocked private prompt.
+
+**Find a color.** After you add a label, open **Colors** in the sidebar. In narrow windows, open **Filter prompts** first. Select a color or **No color** to narrow the list. Counts reflect the current search, collection, tags and view. Select the same filter again to see every color. When an unlocked vault has more than one color group, use **All colors** in **Private prompts** to filter that list separately.
+
+Colors are personal. The library and Quick Launcher show them, and library exports and backups preserve them. Changing a color leaves the text, revision history and **Last edited** date alone. Private colors stay inside the encrypted vault and its encrypted drafts. Copied text, MCP responses and shared-bank posts omit labels. To label a bank prompt for yourself, choose **Save to my library** first.
+
 Choose **Terminal commands → New command** to save a command. Use **Copy command** to paste it into your own terminal. You can file a command in any collection and still find it under **Terminal commands**. Copying preserves shell brackets, double braces, and line breaks. Library notes appear below the command preview. New libraries include **Reconnect Desktop Commander**. In an existing library, add it from the empty Commands view or Discover.
 
 - New libraries include four prompts in **Essentials**. Use them to deepen a task, weigh a decision, check a claim, or rewrite a draft for its reader. In an existing library, search **Discover** for “Essentials” and add the ones you want.

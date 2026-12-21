@@ -285,11 +285,40 @@ test("new shortcuts are unique across whole-library and compact saves, including
   assert.equal((await put({changes:[a,duplicate]},first,true)).response.status,200);
 });
 
+test("color labels are optional, limited to the palette and included in backup review and restore", async t => {
+  const server = await serverTest(t);
+  const put = async body => {
+    const result = await request(server, "/api/state", {
+      method: "PUT", headers: mutationHeaders(await server.state()), body: JSON.stringify(body),
+    });
+    assert.equal(result.response.status, 200);
+    return (await server.state()).store.prompts;
+  };
+  const [one, two] = (await server.state()).store.prompts;
+  assert.ok(!("color" in one));
+  const palette = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
+  const invalid = ["", "violet", "RED", 'red" style="display:none', ["blue"], { value: "blue" }, 1, null];
+  const prompts = [...palette, ...invalid].map((color, index) => ({ ...one, id: "color-" + index, color }));
+  const saved = await put({ prompts: [one, two, ...prompts] });
+  assert.deepEqual(saved.slice(2, 10).map(p => p.color), palette);
+  assert.ok(saved.slice(10).every(p => !("color" in p)));
+
+  const made = await request(server, "/api/backups", { method: "POST", headers: mutationHeaders(await server.state()), body: "{}" });
+  const route = "/api/backups/" + made.body.backup.id;
+  await put({ changes: [{ ...one, color: "green" }, { ...saved[2], color: "blue" }, { ...saved[3], color: null }] });
+  const preview = (await request(server, route)).body;
+  assert.deepEqual(preview.prompts.filter(p => p.status === "change").map(p => p.colorChange),
+    [["green", ""], ["blue", "red"], ["", "orange"]]);
+  const restored = await request(server, route + "/restore", { method: "POST", headers: mutationHeaders(await server.state()), body: "{}" });
+  assert.equal(restored.response.status, 200);
+  assert.deepEqual(restored.body.store.prompts, saved);
+});
+
 test("history-only restore preserves newer content, usage, order and unrelated prompts", async t => {
   const server = await serverTest(t);
   const state = await server.state();
   const [one,two] = state.store.prompts;
-  const local = {...one,title:"Updated text",useCount:12,lastUsedAt:"2026-01-02T10:00:00.000Z",versions:[version("local")]};
+  const local = {...one,title:"Updated text",color:"green",useCount:12,lastUsedAt:"2026-01-02T10:00:00.000Z",versions:[version("local")]};
   await request(server,"/api/state",{method:"PUT",headers:mutationHeaders(state),body:JSON.stringify({changes:[local]})});
   const before = await server.state();
   const storage = new LibraryStorage(server.data, options());

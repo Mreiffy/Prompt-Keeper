@@ -1,7 +1,7 @@
 {
   "name": "prompt-keeper",
-  "version": "1.7.0",
-  "buildNumber": 19,
+  "version": "1.8.0",
+  "buildNumber": 20,
   "private": true,
   "type": "module",
   "scripts": {

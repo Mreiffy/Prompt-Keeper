@@ -11,6 +11,7 @@ import { checkForUpdate, installedRelease } from "./release.mjs";
 import { portableBackups } from "./portable-backup.mjs";
 import { readAgentAccess, writeAgentAccess } from "./agent-access.mjs";
 import { isCommand } from "./template.js";
+import { colorField } from "./prompt-colors.js";
 import { readVault, validVault, writeVault } from "./vault-store.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -47,7 +48,7 @@ const SECURITY_HEADERS = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
   "Cache-Control": "no-store",
 };
-const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/preferences.js", "/browser-access.js", "/appearance.js", "/template.js", "/vault.js", "/shared.js", "/vault-crypto.js", "/vault-format.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
+const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/preferences.js", "/prompt-colors.js", "/browser-access.js", "/appearance.js", "/template.js", "/vault.js", "/shared.js", "/vault-crypto.js", "/vault-format.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -173,6 +174,7 @@ function normalizePrompt(raw, index = 0) {
     tags,
     notes: cleanString(raw?.notes).slice(0, 20_000),
     favorite: Boolean(raw?.favorite),
+    ...colorField(raw?.color),
     ...(raw?.pinned === true ? { pinned: true } : {}),
     ...(typeof raw?.shortcut === "string" && /^\/[a-z0-9_-]{1,32}$/.test(raw.shortcut) ? { shortcut: raw.shortcut } : {}),
     deletedAt: cleanDate(raw?.deletedAt),
@@ -429,7 +431,7 @@ function compareBackup(archived, current) {
   for (const { shortcut } of [...archived, ...preserved]) {
     if (shortcut) counts.set(shortcut, (counts.get(shortcut) || 0) + 1);
   }
-  const fields = ["title", "content", "collection", "tags", "notes", "favorite", "deletedAt", "shortcut", "pinned"];
+  const fields = ["title", "content", "collection", "tags", "notes", "favorite", "deletedAt", "shortcut", "pinned", "color"];
   const history = new Map();
   const restored = [];
   const prompts = archived.map(prompt => {
@@ -454,6 +456,7 @@ function compareBackup(archived, current) {
     const changed = prior && fields.some(key => JSON.stringify(prompt[key]) !== JSON.stringify(prior[key]));
     const status = !prior ? "add" : changed ? "change" : missing.length ? "history" : "unchanged";
     return { id:prompt.id, title:prompt.title, status, missingRevisions:missing.length,
+      ...(prior && prior.color !== prompt.color ? { colorChange: [prior.color || "", prompt.color || ""] } : {}),
       ...(skippedShortcut ? { skippedShortcut, keptShortcut: prompt.shortcut } : {}) };
   });
   for (const prompt of preserved) {

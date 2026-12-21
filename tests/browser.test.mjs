@@ -34,6 +34,10 @@ async function saveAfter(page, action) {
   await action(); await response; await saved(page);
 }
 const textIncludes = (page, selector, text) => page.waitForFunction(({ selector, text }) => document.querySelector(selector)?.textContent.includes(text), { selector, text });
+async function pickColor(page, selector, value) {
+  await page.click(selector);
+  await page.click(`#colorPicker [value="${value}"]`);
+}
 async function createPrompt(page, title, content) {
   await page.click("#newPromptBtn"); await page.fill("#captureTitle", title); await page.fill("#captureContent", content); await page.locator('#captureForm button[type="submit"]').click(); await saved(page);
 }
@@ -154,6 +158,197 @@ test("prompt lifecycle, editing, history, favorites, and reversible Trash", asyn
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
 });
 
+test("prompt colors work from the keyboard and list without changing history or typed inputs", async t => {
+  const { server, page, errors } = await setup(t);
+  const button = page.locator("#promptColorBtn");
+  const label = selector => page.locator(selector + " .color-badge").innerText();
+  assert.ok(await page.locator("#colorFilterGroup").isHidden());
+  await button.press("Enter");
+  assert.equal(await page.locator("#colorPicker [aria-pressed=true]").innerText(), "No color");
+  await page.keyboard.press("Escape");
+  assert.ok(await button.evaluate(el => el === document.activeElement));
+  await button.press("Space");
+  for (const key of ["Home", "ArrowDown", "ArrowRight"]) await page.keyboard.press(key);
+  assert.equal(await page.evaluate(() => document.activeElement.value), "blue");
+  await saveAfter(page, () => page.keyboard.press("Enter"));
+  assert.equal(await label('[data-prompt-id="one"]'), "Blue");
+  const first = (await server.state()).store.prompts.find(p => p.id === "one");
+  assert.equal(first.updatedAt, fixtures[0].updatedAt);
+  assert.equal(first.versions.length, 0);
+  assert.equal(first.favorite, true);
+  await page.reload(); await page.waitForSelector(".prompt-card");
+  assert.equal(await label("#promptColorBtn"), "Blue");
+  await page.fill('[data-var="company"]', "Still here");
+  await saveAfter(page, () => pickColor(page, '[data-prompt-id="two"] .card-color', "blue"));
+  assert.equal(await page.inputValue('[data-var="company"]'), "Still here");
+  assert.equal(await page.locator('[data-filter-color="blue"] .count-pill').innerText(), "2");
+  await page.click('[data-filter-color="blue"]');
+  await saveAfter(page, () => pickColor(page, "#promptColorBtn", "purple"));
+  assert.ok(await page.locator("#activeFilters").isHidden());
+  assert.equal(await page.inputValue('[data-var="company"]'), "Still here");
+  await saveAfter(page, () => pickColor(page, "#promptColorBtn", ""));
+  await page.click('[data-filter-color=""]');
+  assert.deepEqual(await page.locator(".card-title").allTextContents(), ["Company brief"]);
+  await page.click("#clearColorBtn");
+  assert.equal(await page.locator(".prompt-card").count(), 2);
+  assert.ok(!("color" in (await server.state()).store.prompts.find(p => p.id === "one")));
+  assert.deepEqual(errors, []);
+});
+
+test("color filters combine with search, collections and tags and stay out of Discover", async t => {
+  const prompts = [{ ...fixtures[0], color: "green" }, { ...fixtures[1], color: "green" }, { ...fixtures[1], id: "third", color: "pink" }];
+  const { page } = await setup(t, { prompts });
+  await page.click('[data-filter-color="green"]');
+  await page.click('[data-collection="Writing"]');
+  await page.click("#tagFilterGroup > summary");
+  await page.click('[data-tag="writing"]');
+  assert.equal(await page.locator('[data-filter-color="green"] .count-pill').innerText(), "1");
+  assert.equal(await page.locator('[data-filter-color="pink"] .count-pill').innerText(), "1");
+  assert.equal(await page.locator(".prompt-card").getAttribute("data-prompt-id"), "two");
+  await page.fill("#searchInput", "no matching item");
+  await textIncludes(page, ".search-empty", "No matching prompts");
+  assert.equal(await page.locator('[data-filter-color="green"] .count-pill').innerText(), "0");
+  await page.click('[data-empty-action="clear"]');
+  assert.equal(await page.locator(".prompt-card").count(), 3);
+  await page.click('[data-filter-color="pink"]');
+  await page.click("#foundryToggleBtn");
+  assert.ok(await page.locator("#colorFilterGroup").isHidden());
+  await page.click('[data-view="all"]');
+  assert.equal(await page.locator(".prompt-card").count(), 3);
+});
+
+test("choosing a color at the bottom of the sidebar keeps the active row in view", async t => {
+  const prompts = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"].map((color, i) =>
+    ({ ...fixtures[1], id: "label-" + i, color, collection: "Collection " + i }));
+  const { page } = await setup(t, { prompts });
+  const option = page.locator('[data-filter-color="blue"]');
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 580 });
+    if (width === 320) await page.click("#mobileFiltersBtn");
+    await option.evaluate(el => el.scrollIntoView({ block: "end" }));
+    const top = (await option.boundingBox()).y;
+    await option.click();
+    assert.equal(await option.getAttribute("aria-pressed"), "true");
+    assert.equal((await option.boundingBox()).y, top);
+    assert.ok(await option.evaluate(el => document.activeElement === el &&
+      el.getBoundingClientRect().bottom <= el.closest(".tag-panel").getBoundingClientRect().bottom + 1));
+    await page.click("#clearColorBtn");
+    assert.equal(await page.locator(".prompt-card").count(), prompts.length);
+  }
+});
+
+test("color labels in narrow capture survive editing, duplication, Trash and restore", async t => {
+  const { server, page } = await setup(t);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.click("#newPromptBtn");
+  await page.click("#captureColorBtn");
+  await page.keyboard.press("Escape");
+  assert.ok(await page.locator("#captureDialog").isVisible());
+  await pickColor(page, "#captureColorBtn", "red");
+  await page.fill("#captureTitle", "Label testing");
+  await page.fill("#captureContent", "Read my notes.");
+  await saveAfter(page, () => page.click("#captureSave"));
+  assert.equal(await page.locator("#promptColorBtn").getAttribute("aria-label"), "Change color (Red)");
+  await page.click("#backToLibraryBtn");
+  await page.click("#mobileFiltersBtn");
+  await page.click('[data-filter-color="red"]');
+  await page.click("#mobileFiltersBtn");
+  assert.equal(await page.locator(".prompt-card").count(), 1);
+  await page.click(".card-select"); await edit(page);
+  await saveAfter(page, () => page.fill("#contentInput", "Check my notes."));
+  await page.click("#promptMenu > summary");
+  await saveAfter(page, () => page.click("#duplicateBtn"));
+  await page.click("#promptMenu > summary");
+  await saveAfter(page, () => page.click("#deleteBtn"));
+  if (await page.locator("#backToLibraryBtn").isVisible()) await page.click("#backToLibraryBtn");
+  await page.click('[data-view="trash"]');
+  assert.equal(await page.locator(".card-color").count(), 0);
+  await page.click(".card-select");
+  assert.ok(await page.locator("#promptColorBtn").isHidden());
+  assert.equal(await page.locator("#useMeta .color-badge").innerText(), "Red");
+  await saveAfter(page, () => page.click("#restorePromptBtn"));
+  const copies = (await server.state()).store.prompts.filter(p => p.content === "Check my notes." && !p.deletedAt);
+  assert.deepEqual(copies.map(p => p.color), ["red", "red"]);
+  await page.click("#newPromptBtn");
+  assert.equal(await page.locator("#captureColorBtn").getAttribute("value"), "");
+});
+
+test("color changes merge with another window's text edits and preserve conflicting choices", async t => {
+  const { server, page, context } = await setup(t);
+  const other = await context.newPage();
+  await other.goto(server.base); await other.waitForSelector(".prompt-card");
+  await edit(other, "one");
+  await saveAfter(page, () => pickColor(page, "#promptColorBtn", "blue"));
+  await saveAfter(other, () => other.fill("#notesInput", "An independent edit"));
+  const item = (await server.state()).store.prompts.find(p => p.id === "one");
+  assert.equal(item.notes, "An independent edit");
+  assert.equal(item.color, "blue");
+  await page.reload(); await page.waitForSelector(".prompt-card");
+  await saveAfter(other, () => pickColor(other, "#promptColorBtn", "pink"));
+  await pickColor(page, "#promptColorBtn", "red");
+  await textIncludes(page, "#saveState", "conflict");
+  assert.equal((await server.state()).store.prompts.find(p => p.id === "one").color, "pink");
+  await saveAfter(page, () => page.click("#recoverDraftBtn"));
+  const choices = (await server.state()).store.prompts.filter(p => p.notes === item.notes);
+  assert.deepEqual(choices.map(p => p.color).sort(), ["pink", "red"]);
+});
+
+test("private color labels and color-only recovery drafts stay encrypted and clear on lock", async t => {
+  const { server, page, errors } = await setup(t);
+  const unlock = async () => {
+    await page.click("#privatePromptsBtn"); await page.fill("#vaultSecret", "test"); await page.click("#vaultSubmit");
+    await page.waitForSelector("#vaultWorkspace");
+  };
+  const save = () => page.getByRole("button", { name: "Save private prompt" }).click();
+  await page.click("#newPromptBtn"); await page.selectOption("#captureType", "private");
+  await page.fill("#captureTitle", "Private example"); await page.fill("#captureContent", "A private note.");
+  await pickColor(page, "#captureColorBtn", "pink");
+  await page.click("#captureSave");
+  await page.fill("#vaultSecret", "test"); await page.fill("#vaultConfirm", "test"); await page.click("#vaultSubmit");
+  await page.waitForSelector("#vaultEditor");
+  assert.equal(await page.locator("#captureColorBtn").getAttribute("value"), "");
+  assert.equal(await page.locator("#vaultColorBtn").getAttribute("value"), "pink");
+  await save();
+  await textIncludes(page, "#vaultList", "Pink");
+  await page.click("#vaultList button");
+  await pickColor(page, "#vaultColorBtn", "purple");
+  await textIncludes(page, "#vaultStatus", "Encrypted draft saved");
+  await page.click("#vaultColorBtn");
+  await page.evaluate(() => window.dispatchEvent(new Event("promptKeeperLockPrivate")));
+  assert.equal(await page.locator("#vaultDialog[open], #colorPicker[open], #colorPicker [aria-pressed], #vaultList button").count(), 0);
+  assert.equal(await page.locator("#vaultColorBtn").getAttribute("value"), "");
+  assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)), /Private example|private note|purple|pink/);
+  assert.doesNotMatch(JSON.stringify((await server.state()).store), /Private example|private note|purple|pink/);
+  assert.ok(await page.locator("#colorFilterGroup").isHidden());
+  await page.reload(); await unlock();
+  await textIncludes(page, "#vaultStatus", "Recovered");
+  assert.equal(await page.locator("#vaultColorBtn").getAttribute("value"), "purple");
+  await save(); await textIncludes(page, "#vaultList", "Purple");
+  await page.click("#vaultList button");
+  await pickColor(page, "#vaultColorBtn", "");
+  await textIncludes(page, "#vaultStatus", "Encrypted draft saved");
+  await page.click("#vaultLock"); await unlock();
+  await textIncludes(page, "#vaultStatus", "Recovered");
+  assert.equal(await page.locator("#vaultColorBtn").getAttribute("value"), "");
+  await save(); await page.waitForSelector("#vaultEditor", { state: "hidden" });
+  assert.equal(await page.locator("#vaultList .color-badge").count(), 0);
+  assert.ok(await page.locator("#vaultColorFilter").isHidden());
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.click("#vaultNew"); await page.fill("#vaultTitle", "Second example"); await page.fill("#vaultContent", "Separate.");
+  await pickColor(page, "#vaultColorBtn", "orange");
+  await save(); await page.waitForSelector("#vaultColorFilter");
+  assert.ok(await page.locator("#vaultDialog").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await page.selectOption("#vaultColorFilter", "");
+  assert.equal(await page.locator("#vaultList button").innerText(), "Private example");
+  await page.selectOption("#vaultColorFilter", "orange");
+  assert.equal(await page.locator("#vaultList button").count(), 1);
+  await textIncludes(page, "#vaultList", "Second example");
+  await page.click("#vaultLock");
+  assert.equal(await page.locator("#vaultColorFilter option, #vaultList button").count(), 0);
+  assert.ok(await page.locator("#colorFilterGroup").isHidden());
+  assert.deepEqual(errors, []);
+});
+
 test("JSON import/export validates, deduplicates, and never replaces the library", async (t) => {
   const { server, page, errors } = await setup(t);
   const upload = async (value) => page.locator("#importFile").setInputFiles({ name: "prompts.json", mimeType: "application/json", buffer: Buffer.from(typeof value === "string" ? value : JSON.stringify(value)) });
@@ -164,7 +359,7 @@ test("JSON import/export validates, deduplicates, and never replaces the library
     assert.equal((await server.state()).store.prompts.length, 2);
   });
   await t.test("valid import previews count, cancels safely, and deduplicates within file", async () => {
-    const prompt = { title: '<img src=x onerror="window.__xss=1">', content: "Literal <script>window.__xss=1</script>", tags: "#IMPORT, import" };
+    const prompt = { title: '<img src=x onerror="window.__xss=1">', content: "Literal <script>window.__xss=1</script>", tags: "#IMPORT, import", color: "teal" };
     await upload({ prompts: [prompt, prompt] }); await textIncludes(page, "#confirmMessage", "1 prompt"); await page.click("#confirmCancelBtn");
     assert.equal((await server.state()).store.prompts.length, 2);
     await upload({ prompts: [prompt, prompt] }); await saveAfter(page, () => page.click("#confirmAcceptBtn"));
@@ -177,6 +372,7 @@ test("JSON import/export validates, deduplicates, and never replaces the library
     const downloadPromise = page.waitForEvent("download"); await page.click("#exportBtn"); const download = await downloadPromise;
     const exported = JSON.parse(await readFile(await download.path(), "utf8"));
     assert.equal(exported.prompts.length, 3); assert.ok(exported.prompts.every(p => Array.isArray(p.versions)));
+    assert.equal(exported.prompts.find(p => p.title.startsWith("<img")).color, "teal");
   });
   assert.deepEqual(errors, []);
 });
@@ -482,7 +678,7 @@ test("history pagination retains older revisions and clipboard failures do not c
 });
 
 test("automated accessibility checks cover library, editor, settings, and mobile", async (t) => {
-  const { page } = await setup(t, { audit: true });
+  const { page } = await setup(t, { audit: true, prompts: [{ ...fixtures[0], color: "green" }, fixtures[1]] });
   const axePath = process.env.PROMPT_KEEPER_AXE_PATH || require.resolve("axe-core/axe.min.js");
   await page.addScriptTag({ path: axePath });
   const audit = async (label) => {
@@ -490,6 +686,9 @@ test("automated accessibility checks cover library, editor, settings, and mobile
     assert.deepEqual(violations, [], `${label}: ${JSON.stringify(violations)}`);
   };
   await t.test("library use view", () => audit("use"));
+  await page.click("#promptColorBtn");
+  await t.test("color picker", () => audit("color picker"));
+  await page.keyboard.press("Escape");
   await page.click("#editToggleBtn"); await t.test("editor", () => audit("edit"));
   await page.click("#settingsBtn"); await t.test("settings", () => audit("settings")); await page.click("#settingsCloseBtn");
   await page.setViewportSize({ width: 390, height: 844 }); await t.test("mobile", () => audit("mobile"));
@@ -947,6 +1146,7 @@ test("terminal commands are saved and copied literally in the library and launch
   assert.equal(await page.inputValue("#captureType"),"command");
   const command = "  printf '%s\\n' '[A-Z]' '{{.Names}}'\n";
   const clipboardCommand = command.replaceAll("\n", EOL);
+  await pickColor(page, "#captureColorBtn", "yellow");
   await page.fill("#captureTitle","Print literal examples"); await page.fill("#captureContent",command);
   await page.click("#captureSave"); await saved(page);
   assert.equal((await server.state()).store.prompts.find(p=>p.title==="Print literal examples").content, command);
@@ -960,7 +1160,9 @@ test("terminal commands are saved and copied literally in the library and launch
   assert.equal(await page.locator("#variableSection").isVisible(), false);
   assert.equal((await server.state()).store.prompts.find(p => p.title === "Print literal examples").kind, "command");
   await page.reload(); await page.click("#quickLaunchBtn"); await page.fill("#launcherSearch","Print literal examples");
+  assert.equal(await page.locator("#launcherResults .color-badge").innerText(), "Yellow");
   await page.locator("#launcherResults [role=option]").first().click();
+  await textIncludes(page, "#launcherPromptCollection", "Yellow");
   assert.equal(await page.locator("#launcherVariables input").count(),0);
   await saveAfter(page, () => page.click("#launcherCopyBtn"));
   assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),clipboardCommand);
@@ -1089,6 +1291,7 @@ test("encrypted backup verifies its password, merges without overwriting, and re
   const secret = "ø", first = "Earlier private text", latest = "Latest private text";
   await page.click("#privatePromptsBtn"); await page.fill("#vaultSecret", secret); await page.fill("#vaultConfirm", secret);
   await page.click("#vaultSubmit"); await page.click("#vaultNew"); await page.fill("#vaultTitle", "Private review");
+  await pickColor(page, "#vaultColorBtn", "orange");
   await page.fill("#vaultContent", first); await page.getByRole("button", {name:"Save private prompt"}).click();
   await page.click("#vaultBackupOptions summary");
   const downloading = page.waitForEvent("download"); await page.click("#vaultBackup");
@@ -1097,7 +1300,7 @@ test("encrypted backup verifies its password, merges without overwriting, and re
   const exported = JSON.parse(buffer);
   assert.match(download.suggestedFilename(), /^prompt-keeper-private-.*\.json$/);
   assert.equal(exported.format, "prompt-keeper-private-vault");
-  for (const value of [secret, first, "Private review"]) assert.ok(!buffer.toString().includes(value));
+  for (const value of [secret, first, "Private review", '"color"']) assert.ok(!buffer.toString().includes(value));
   const file = {name:"vault.json",mimeType:"application/json",buffer};
   const pick = async (p, selector, backup = file) => {
     const [chooser] = await Promise.all([p.waitForEvent("filechooser"), p.click(selector)]); await chooser.setFiles(backup);
@@ -1133,6 +1336,7 @@ test("encrypted backup verifies its password, merges without overwriting, and re
   await fresh.click("#vaultList button"); assert.equal(await fresh.inputValue("#vaultContent"),first);
   await fresh.click("#vaultLock"); await fresh.click("#privatePromptsBtn"); await fresh.fill("#vaultSecret",secret);
   await fresh.click("#vaultSubmit"); await fresh.click("#vaultList button"); assert.equal(await fresh.inputValue("#vaultContent"),first);
+  assert.equal(await fresh.locator("#vaultColorBtn").getAttribute("value"), "orange");
   assert.ok(!(await server.state()).store.prompts.some(p => p.title==="Private review"));
 });
 
@@ -1171,6 +1375,7 @@ test("two separate desktop libraries can connect, invite a friend, and edit a sh
   const host=await startSharingFixture(); t.after(()=>host.stop());
   const alice=await setup(t,{sharingUrl:host.origin, audit:true}), bob=await setup(t,{sharingUrl:host.origin});
   const A=alice.page, B=bob.page;
+  await saveAfter(A, () => pickColor(A, "#promptColorBtn", "red"));
   const panel=p=>p.locator("#sharedDialog");
   const click=(p,label)=>panel(p).getByRole("button",{name:label,exact:true}).click();
   const fill=(p,label,value)=>panel(p).getByLabel(label,{exact:true}).fill(value);
@@ -1202,7 +1407,9 @@ test("two separate desktop libraries can connect, invite a friend, and edit a sh
   await click(B,"Banks"); await click(B,"Join"); await panel(B).getByRole("heading",{name:"Studio"}).waitFor();
   await click(A,"‹ Back"); await click(A,"Add prompt");
   await panel(A).getByLabel("Start from").selectOption("one");
+  const publication = A.waitForRequest(r => r.url().endsWith("/api/shared") && r.postDataJSON()?.action === "savePrompt");
   await click(A,"Add to bank"); await panel(A).getByRole("heading",{name:"Company brief"}).waitFor();
+  assert.ok(!("color" in (await publication).postDataJSON()));
   await click(B,"Refresh"); await panel(B).getByRole("button",{name:/Company brief/}).click();
   await fill(B,"company","Example"); await fill(B,"audience","clients");
   await click(B,"Refresh"); await panel(B).locator('[data-variable="company"]').waitFor();
@@ -1487,8 +1694,9 @@ test("a large UTF-8 library exports a restorable one-time archive or explicit ra
     id:"archive-"+i, title:"Older version", label:"Version "+i, content:i+"é".repeat(90_000),
     createdAt:"2025-01-02T00:00:00.000Z", updatedAt:"2025-01-01T00:00:00.000Z"
   }));
-  const {page,context,server} = await setup(t,{prompts:[{...fixtures[0],versions},fixtures[1]]});
+  const {page,context,server} = await setup(t,{prompts:[{...fixtures[0],versions,color:"teal"},fixtures[1]]});
   const original = await server.state();
+  assert.deepEqual(original.store.prompts.map(p => p.color), ["teal", undefined]);
   const json = JSON.stringify(original.store,null,2);
   assert.ok(json.length < 5_000_000 && Buffer.byteLength(json) > 5_000_000);
   await page.click("#settingsBtn"); await page.click("#exportBtn");
@@ -1520,7 +1728,10 @@ test("a large UTF-8 library exports a restorable one-time archive or explicit ra
   const to = await context.newPage();
   await to.goto(await receiver.browserUrl()); await to.waitForSelector(".prompt-card");
   await to.click("#settingsBtn"); await to.click("#openBackupsBtn");
-  await to.click("#portablePanel > summary"); await to.click("#portableRestore > summary");
+  await to.click("#portablePanel > summary");
+  // The initial destination check resets both forms, including any file set while disabled.
+  await to.locator("#portableForm").waitFor();
+  await to.click("#portableRestore > summary");
   await to.setInputFiles("#portableFile",{name:file.suggestedFilename(),mimeType:"application/octet-stream",buffer:await readFile(await file.path())});
   await to.fill("#portableSecret",password); await to.click("#portableReview button");
   await to.locator("#restoreBackupBtn").waitFor({timeout:25000}); await to.click("#restoreBackupBtn");
