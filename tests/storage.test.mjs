@@ -315,3 +315,62 @@ test("history-only restore preserves newer content, usage, order and unrelated p
   assert.equal((await restore(after)).response.status,200);
   assert.equal((await server.state()).revision,after.revision);
 });
+
+test("full restores skip conflicting shortcuts without losing prompts, history or current owners", async t => {
+  const [a,b] = fixtures;
+  const server = await startTestServer({ prompts:[
+    { ...a, shortcut:"/mine", versions:[version("local")] },
+    { ...b, shortcut:"/brief" },
+    { ...a, id:"trash", deletedAt:"2026-01-01T00:00:00.000Z", shortcut:"/trash" },
+    { ...a, id:"owner", shortcut:"/keep" },
+  ] });
+  t.after(() => server.stop());
+  const storage = new LibraryStorage(server.data,{});
+  const backup = storage.createBackup("manual", { version:2, prompts:[
+    { ...a, title:"Revised title", shortcut:"/brief", versions:[version("archive")] },
+    { ...b, id:"add", shortcut:"/trash" },
+    { ...b, id:"legacy1", shortcut:"/duplicate" },
+    { ...a, id:"legacy2", shortcut:"/duplicate" },
+    { ...b, id:"contender", shortcut:"/keep" },
+    { ...a, id:"owner", shortcut:"/keep" },
+    { ...b, id:"fresh", shortcut:"/available" },
+  ] });
+  const route = "/api/backups/" + backup.id;
+  const original = await server.state();
+  const review = (await request(server,route)).body;
+  assert.deepEqual(review.prompts.filter(p => p.skippedShortcut).map(p=>[p.id,p.skippedShortcut]), [
+    ["one","/brief"], ["add","/trash"], ["legacy1","/duplicate"], ["legacy2","/duplicate"], ["contender","/keep"],
+  ]);
+  assert.equal(review.prompts[0].keptShortcut, "/mine");
+  assert.equal((await server.state()).revision, original.revision);
+  const restore = (state, historyOnly) => request(server,route+"/restore",{
+    method:"POST", headers:mutationHeaders(state), body:JSON.stringify({historyOnly}),
+  });
+  assert.equal((await restore(original,true)).response.status, 200);
+  const history = await server.state();
+  assert.equal(history.store.prompts[0].shortcut,"/mine");
+  assert.equal(history.store.prompts[0].title,a.title);
+  assert.equal(history.store.prompts[0].versions.length,2);
+  assert.deepEqual(history.store.prompts.slice(1),original.store.prompts.slice(1));
+  assert.equal((await restore(original,false)).response.status,409);
+  const full = await restore(history,false);
+  assert.equal(full.response.status,200,full.body.error);
+  const rows = new Map(full.body.store.prompts.map(p=>[p.id,p]));
+  assert.equal(rows.size,9);
+  assert.equal(rows.get("one").shortcut,"/mine");
+  assert.equal(rows.get("one").title,"Revised title");
+  for (const id of ["local","archive"]) assert.ok(rows.get("one").versions.some(v=>v.id===id));
+  assert.ok(rows.get("two").deletedAt);
+  assert.equal(rows.get("two").shortcut,"/brief");
+  assert.equal(rows.get("trash").shortcut,"/trash");
+  assert.equal(rows.get("owner").shortcut,"/keep");
+  assert.equal(rows.get("fresh").shortcut,"/available");
+  for (const id of ["add","legacy1","legacy2","contender"]) {
+    assert.ok(rows.get(id).content);
+    assert.equal(rows.get(id).shortcut,undefined);
+  }
+  assert.ok(storage.listBackups().some(b=>b.reason==="before-restore"));
+  const finalReview = (await request(server,route)).body;
+  assert.ok(finalReview.prompts.every(p=>p.status==="unchanged"));
+  assert.equal((await restore(await server.state(),false)).body.revision,full.body.revision);
+});

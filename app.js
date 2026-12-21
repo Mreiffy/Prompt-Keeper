@@ -1066,13 +1066,17 @@ async function reviewBackup(id) {
     if (missing) summary.push(`${revisions(missing)} to recover`);
     $("#backupReviewSummary").textContent = onlyHistory ? `${revisions(missing)} to recover · Current prompts unchanged` : summary.join(" · ");
     const labels = { add: "Restore", change: "Change", trash: "Move to Trash", history: "" };
-    $("#backupReviewPrompts").innerHTML = payload.prompts.filter(p => p.status !== "unchanged").map(p => {
-      const label = [labels[p.status], p.missingRevisions && "+" + revisions(p.missingRevisions)].filter(Boolean).join(" · ");
+    $("#backupReviewPrompts").innerHTML = payload.prompts.filter(p => p.status !== "unchanged" || p.skippedShortcut).map(p => {
+      const label = [labels[p.status], p.missingRevisions && "+" + revisions(p.missingRevisions),
+        p.skippedShortcut && "Skip " + p.skippedShortcut, p.keptShortcut && "Keep " + p.keptShortcut].filter(Boolean).join(" · ");
       return `<div><span>${escapeHtml(p.title)}</span><small>${escapeHtml(label)}</small></div>`;
     }).join("") || '<p class="muted">All prompt content and revisions already match this backup.</p>';
     $("#backupRestoreSafety").textContent = payload.recovering ? "The damaged database will be preserved before recovery."
       : onlyHistory ? "Only missing revisions will be added. Your current prompts will stay as they are."
       : "Your current library will be backed up first." + (missing ? " Choose “Restore history only” to add revisions without replacing text or moving items to Trash." : "");
+    if (payload.prompts.some(p => p.skippedShortcut)) {
+      $("#backupRestoreSafety").textContent += " Duplicate shortcuts will be skipped. Choose a new shortcut in Edit.";
+    }
     $("#restoreHistoryBtn").hidden = !missing || onlyHistory;
     $("#restoreBackupBtn span").textContent = onlyHistory ? "Restore history" : "Restore backup";
     state.backupReview.onlyHistory = onlyHistory;

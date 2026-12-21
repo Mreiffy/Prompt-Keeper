@@ -1514,6 +1514,27 @@ test("a large UTF-8 library exports a restorable one-time archive or explicit ra
   assert.equal(await readFile(await (await raw).path(),"utf8"),json);
 });
 
+test("backup review explains shortcut conflicts before restoring the prompts", async t => {
+  const shortcut = "/a-very-long-shortcut-for-review";
+  const {page,server} = await setup(t, {prompts:[{...fixtures[0],shortcut:"/original"},{...fixtures[1],shortcut}]});
+  const storage = new LibraryStorage(server.data,{});
+  const backup = storage.createBackup("manual", {version:2,prompts:[{...fixtures[0],title:"New name",shortcut}]});
+  await page.click("#settingsBtn"); await page.click("#openBackupsBtn");
+  await page.locator('[data-review-backup="'+backup.id+'"]').click();
+  await textIncludes(page, "#backupReviewPrompts", "Skip " + shortcut);
+  await textIncludes(page, "#backupReviewPrompts", "Keep /original");
+  await textIncludes(page, "#backupRestoreSafety", "Duplicate shortcuts");
+  await page.setViewportSize({width:320,height:740});
+  assert.ok(await page.locator("#backupReviewPrompts").evaluate(el=>el.scrollWidth <= el.clientWidth+1));
+  await page.screenshot({path:path.join(evidence, "restore-conflict-mobile.png")});
+  await page.click("#restoreBackupBtn"); await page.locator("#backupsDialog").waitFor({state:"hidden"});
+  const {store} = await server.state();
+  assert.equal(store.prompts.find(p=>p.id==="one").title,"New name");
+  assert.equal(store.prompts.find(p=>p.id==="one").shortcut,"/original");
+  assert.ok(store.prompts.find(p=>p.id==="two").deletedAt);
+  assert.equal(store.prompts.find(p=>p.id==="two").shortcut,shortcut);
+});
+
 test("backup review restores missing history alone and offers the same safe choice for mixed changes", async t => {
   const {page,server} = await setup(t);
   const state = await server.state();

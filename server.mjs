@@ -422,10 +422,25 @@ function runTool({ tool, prompt, cwd }, res) {
 function compareBackup(archived, current) {
   const byId = new Map(current.map(p => [p.id, p]));
   const backedUp = new Set(archived.map(p => p.id));
+  // The full restore also keeps current-only items in Trash. Count those owners
+  // before assigning shortcuts, including duplicates from older backups.
+  const preserved = current.filter(p => !backedUp.has(p.id));
+  const counts = new Map();
+  for (const { shortcut } of [...archived, ...preserved]) {
+    if (shortcut) counts.set(shortcut, (counts.get(shortcut) || 0) + 1);
+  }
   const fields = ["title", "content", "collection", "tags", "notes", "favorite", "deletedAt", "shortcut", "pinned"];
   const history = new Map();
+  const restored = [];
   const prompts = archived.map(prompt => {
     const prior = byId.get(prompt.id);
+    const skippedShortcut = counts.get(prompt.shortcut) > 1 && prior?.shortcut !== prompt.shortcut ? prompt.shortcut : "";
+    if (skippedShortcut) {
+      const keep = prior?.shortcut && !counts.has(prior.shortcut) ? prior.shortcut : undefined;
+      if (keep) counts.set(keep, 1);
+      prompt = { ...prompt, shortcut: keep };
+    }
+    restored.push(prompt);
     const known = new Set(prior?.versions.map(v => v.id));
     const missing = prompt.versions.filter(v => {
       if (known.has(v.id)) return false;
@@ -438,12 +453,14 @@ function compareBackup(archived, current) {
     }
     const changed = prior && fields.some(key => JSON.stringify(prompt[key]) !== JSON.stringify(prior[key]));
     const status = !prior ? "add" : changed ? "change" : missing.length ? "history" : "unchanged";
-    return { id:prompt.id, title:prompt.title, status, missingRevisions:missing.length };
+    return { id:prompt.id, title:prompt.title, status, missingRevisions:missing.length,
+      ...(skippedShortcut ? { skippedShortcut, keptShortcut: prompt.shortcut } : {}) };
   });
-  for (const prompt of current) {
-    if (!backedUp.has(prompt.id) && !prompt.deletedAt) prompts.push({ id: prompt.id, title: prompt.title, status: "trash" });
+  for (const prompt of preserved) {
+    if (!prompt.deletedAt) prompts.push({ id: prompt.id, title: prompt.title, status: "trash" });
+    restored.push({ ...prompt, deletedAt: prompt.deletedAt || nowIso() });
   }
-  return { prompts, history };
+  return { prompts, history, restored };
 }
 
 async function handleApi(req, res, url) {
@@ -595,7 +612,7 @@ async function handleApi(req, res, url) {
       let current = null;
       try { current = readStoreRecord(); } catch {}
       const libraryRevision = current?.revision || "unavailable";
-      const { prompts, history } = compareBackup(backup.store.prompts, current?.store.prompts || []);
+      const { prompts, history, restored } = compareBackup(backup.store.prompts, current?.store.prompts || []);
       if (req.method === "GET" && !backupRoute[2]) {
         sendJson(res, 200, { backup: { id: backup.id, createdAt: backup.createdAt, reason: backup.reason, promptCount: backup.promptCount, revisionCount: backup.revisionCount }, prompts, libraryRevision, recovering: !current });
         return;
@@ -611,10 +628,8 @@ async function handleApi(req, res, url) {
           record = writeStore({ changes:[...history.values()] }, current.revision);
         } else if (current) {
           storage.createBackup("before-restore", current.store);
-          const ids = new Set(backup.store.prompts.map(prompt => prompt.id));
-          const preserved = current.store.prompts.filter(prompt => !ids.has(prompt.id)).map(prompt => ({ ...prompt, deletedAt: prompt.deletedAt || nowIso() }));
-          record = writeStore({ version: 2, prompts: [...backup.store.prompts, ...preserved] }, current.revision);
-        } else record = storage.recover(normalizeStore(backup.store));
+          record = writeStore({ version: 2, prompts: restored }, current.revision);
+        } else record = storage.recover(normalizeStore({ version: 2, prompts: restored }));
         sendJson(res, 200, record);
         return;
       }

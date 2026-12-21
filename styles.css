@@ -388,7 +388,7 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .backup-review-prompts { max-height: 42dvh; overflow-y: auto; margin: 18px 0; border-top: 1px solid var(--line); }
 .backup-review-prompts > div { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
 .backup-review-prompts span { overflow-wrap: anywhere; }
-.backup-review-prompts small { color: var(--secondary); font-size: 11px; max-width: 52%; flex-shrink: 0; text-align: right; }
+.backup-review-prompts small { color: var(--secondary); font-size: 11px; max-width: 52%; flex-shrink: 0; text-align: right; overflow-wrap: anywhere; line-height: 1.5; }
 .settings-row .inline-actions { flex-wrap: wrap; }
 .review-preview { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.8 var(--mono); max-height: 55dvh; overflow-y: auto; color: var(--muted); background: var(--rail); border: 1px solid var(--line); border-radius: 5px; padding: 18px; }
 #compareDialog { width: min(960px, calc(100% - 32px)); padding: 0; overflow: hidden; }
