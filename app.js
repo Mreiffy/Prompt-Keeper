@@ -1183,7 +1183,7 @@ async function saveStore() {
       localStorage.removeItem(DRAFT_KEY);
       if (!state.recoveryDraft) els.recoveryBanner.hidden = true;
       setSaveState("All changes saved");
-      if (closeAfterCapture) document.dispatchEvent(new Event("promptKeeperCaptureClose"));
+      if (captured && captureAction === "save") closeCaptureWindow();
     } else {
       persistDraft();
     }
@@ -1733,7 +1733,8 @@ function render() {
 }
 
 function agentVisibility(prompt) {
-  if (prompt?.deletedAt || prompt?.kind === "private") return "Hidden from MCP agents";
+  if (prompt?.kind === "private") return "Encrypted and hidden from MCP agents";
+  if (prompt?.deletedAt) return "Hidden from MCP agents";
   const access = state.agentAccess;
   if (!access) return "Agent access unavailable";
   if (access.mode === "off") return "MCP access off";
@@ -1753,17 +1754,23 @@ function renderAgentVisibility() {
 function configureCapture() {
   renderAgentVisibility();
   const command = $("#captureType").value === "command";
-  $("#captureHeading").textContent = command ? "New terminal command" : "New prompt";
+  const privatePrompt = $("#captureType").value === "private";
+  $("#captureHeading").textContent = privatePrompt ? "New private prompt" : command ? "New terminal command" : "New prompt";
   $("#captureLabel").textContent = command ? "Command" : "Prompt";
-  $("#captureSave").textContent = command ? "Save command" : "Create prompt";
+  $("#captureSave").textContent = privatePrompt ? "Continue to Private" : command ? "Save command" : "Create prompt";
+  $('#captureForm [data-lucide="plus"]').toggleAttribute("hidden", privatePrompt);
+  $('#captureForm [data-lucide="lock-keyhole"]').toggleAttribute("hidden", !privatePrompt);
   els.captureTitle.placeholder = command ? "e.g. List running containers" : "e.g. Research a company";
-  els.captureContent.placeholder = command ? "Paste a terminal command" : "Write a prompt with {{inputs}} when needed";
-  els.captureContent.spellcheck = !command;
+  els.captureContent.placeholder = privatePrompt ? "Write or paste a private prompt" : command ? "Paste a terminal command" : "Write a prompt with {{inputs}} when needed";
+  els.captureTitle.spellcheck = !privatePrompt && !captured;
+  els.captureContent.spellcheck = !privatePrompt && !captured && !command;
   els.captureContent.classList.toggle("terminal-text", command);
 }
-$("#captureType").addEventListener("change", configureCapture);
 const captured = new URLSearchParams(location.search).has("capture");
-let closeAfterCapture = false, openingSimilar = false;
+let captureAction = "";
+function closeCaptureWindow() {
+  document.dispatchEvent(new Event("promptKeeperCaptureClose"));
+}
 function reviewSelection() {
   document.addEventListener("promptKeeperCapture", event => {
     const text = event.detail;
@@ -1781,6 +1788,7 @@ function reviewSelection() {
 }
 
 function similarPrompt() {
+  if ($("#captureType").value === "private") return;
   const command = $("#captureType").value === "command";
   const normalize = s => command ? s.trim() : s.toLowerCase().trim().replace(/\s+/gu, " ");
   const text = normalize(els.captureContent.value);
@@ -1802,30 +1810,35 @@ function similarPrompt() {
   return match;
 }
 function showSimilar() {
+  clearTimeout(similarityTimer);
+  configureCapture();
   const match = similarPrompt();
   $("#similarNotice").hidden = !match;
   if (match) {
     $("#similarText").textContent = (match.exact ? "Already saved as “" : "Similar to “") + match.p.title + "”";
     $("#openSimilar").dataset.id = match.p.id;
     $("#captureSave").textContent = "Save another copy";
-  } else configureCapture();
+  } else {
+    $("#similarText").textContent = "";
+    delete $("#openSimilar").dataset.id;
+  }
 }
 let similarityTimer;
 els.captureContent.addEventListener("input", () => {
   $("#similarNotice").hidden = true;
   clearTimeout(similarityTimer);
-  similarityTimer = setTimeout(showSimilar, 180);
+  if ($("#captureType").value !== "private") similarityTimer = setTimeout(showSimilar, 180);
 });
 $("#captureType").addEventListener("change", showSimilar);
 $("#openSimilar").addEventListener("click", () => {
-  openingSimilar = true;
+  captureAction = "open";
   els.captureDialog.close();
   openLibraryItem($("#openSimilar").dataset.id);
 });
 function createPrompt() {
   if (!state.loaded) return;
   if (!els.captureTitle.value && !els.captureContent.value) $("#captureType").value = state.view === "commands" && state.mode === "library" ? "command" : "prompt";
-  configureCapture();
+  captureAction = "";
   showSimilar();
   els.captureDialog.showModal();
   els.captureTitle.focus();
@@ -1834,12 +1847,18 @@ function capturePrompt(event) {
   event.preventDefault();
   const title = els.captureTitle.value.trim();
   const command = $("#captureType").value === "command";
-  const content = command ? els.captureContent.value : els.captureContent.value.trim();
+  const privatePrompt = $("#captureType").value === "private";
+  const content = command || privatePrompt ? els.captureContent.value : els.captureContent.value.trim();
   if (!title || !content.trim()) { showToast(command ? "Add a name and command first." : "Add a title and prompt first."); return; }
   if ($("#similarNotice").hidden && similarPrompt()) { showSimilar(); return; }
+  captureAction = privatePrompt ? "private" : "save";
   els.captureDialog.close();
-  closeAfterCapture = captured;
   els.captureForm.reset();
+  if (privatePrompt) {
+    if (captured) $("#vaultDialog").addEventListener("close", closeCaptureWindow, { once: true });
+    vault.capture({ title, content }, { closeOnFinish: captured });
+    return;
+  }
   addLibraryItem(title, content, command);
 }
 
@@ -2723,8 +2742,17 @@ els.captureForm.addEventListener("submit", capturePrompt);
 els.captureCancelBtn.addEventListener("click", () => els.captureDialog.close());
 els.captureDialog.addEventListener("close", () => {
   clearTimeout(similarityTimer);
-  if (captured && !closeAfterCapture && !openingSimilar) document.dispatchEvent(new Event("promptKeeperCaptureClose"));
+  if (captured || $("#captureType").value === "private") els.captureForm.reset();
+  if (captured && !captureAction) closeCaptureWindow();
 });
+function dismissPrivateCapture() {
+  if (els.captureDialog.open && $("#captureType").value === "private") {
+    els.captureDialog.close();
+    els.captureForm.reset();
+  }
+}
+window.addEventListener("pagehide", dismissPrivateCapture);
+window.addEventListener("promptKeeperLockPrivate", dismissPrivateCapture);
 
 els.retrySaveBtn.addEventListener("click", () => state.loaded ? void saveStore() : void loadStore().catch(showLoadError));
 els.resetFiltersBtn.addEventListener("click", () => resetFilters({ view: state.view }));
@@ -3136,7 +3164,7 @@ setupSharedBanks({
     return true;
   },
 });
-setupVault({ copyText, confirmAction, downloadJson });
+const vault = setupVault({ copyText, confirmAction, downloadJson });
 setupPortable({ headers: requestHeaders, review: reviewBackup, native: nativeMessage });
 const preferences = setupPreferences({
   prompts: () => state.prompts, headers: requestHeaders, toast: showToast,

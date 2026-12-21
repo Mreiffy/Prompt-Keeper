@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { appDirectory, localFetch, mutationHeaders, startTestServer } from "./helpers.mjs";
+import { appDirectory, callMcp, localFetch, mutationHeaders, startTestServer } from "./helpers.mjs";
 const { chromium } = await import(process.env.PROMPT_KEEPER_PLAYWRIGHT_MODULE || "playwright");
 
 test("the browser extension inserts a filled prompt into the selected draft without sending it", async t => {
@@ -69,26 +69,82 @@ test("the browser extension inserts a filled prompt into the selected draft with
     if (selector === "textarea") assert.ok(content.startsWith("Draft: "));
     assert.equal(await page.locator("body").getAttribute("data-sent"), null);
   }
-  await page.evaluate(() => {
-    const region = document.createElement("pre");
-    region.textContent = "My selection\nKeep this formatting.";
-    document.body.append(region);
-    getSelection().selectAllChildren(region);
-  });
-  const [capture] = await Promise.all([
-    context.waitForEvent("page", { timeout: 15000 }),
-    worker.evaluate(async url => {
-      const [tab] = await chrome.tabs.query({ url });
-      await captureSelection({ selectionText: "My selection Keep this formatting." }, tab);
-    }, page.url()),
-  ]);
-  await capture.locator("#captureDialog[open]").waitFor();
-  assert.ok(!capture.url().includes("selection"));
-  assert.equal(await capture.inputValue("#captureContent"), "My selection\nKeep this formatting.");
+  async function selectText(text) {
+    await page.evaluate(value => {
+      const region = document.createElement("pre");
+      region.textContent = value;
+      document.body.append(region);
+      getSelection().selectAllChildren(region);
+    }, text);
+    const [capture] = await Promise.all([
+      context.waitForEvent("page", { timeout: 15000 }),
+      worker.evaluate(async ({url, text}) => {
+        const [tab] = await chrome.tabs.query({ url });
+        await captureSelection({ selectionText: text.replaceAll("\n", " ") }, tab);
+      }, { url:page.url(), text }),
+    ]);
+    await capture.locator("#captureDialog[open]").waitFor();
+    assert.match(new URL(capture.url()).search, /^\?capture=[a-f0-9-]{36}$/);
+    assert.equal(await capture.inputValue("#captureContent"), text);
+    return capture;
+  }
+  const capture = await selectText("My selection\nKeep this formatting.");
   assert.equal((await server.state()).store.prompts.length, 2);
   const closed = capture.waitForEvent("close", { timeout: 12000 });
   await capture.fill("#captureTitle", "From a chat");
   await capture.getByRole("button", { name: "Create prompt" }).click();
   await closed;
   assert.ok((await server.state()).store.prompts.some(p => p.title === "From a chat" && p.content === "My selection\nKeep this formatting."));
+
+  await t.test("private capture waits for confirmation and never sends the selection to the library or chat", async () => {
+    const original = (await server.state()).store;
+    const title = "Confidential fixture", text = "Secluded selection\nKeep the line break.";
+    const picker = await selectText(text);
+    const sent = [];
+    picker.on("request", req => sent.push(req.url(), req.postData() || ""));
+    await picker.selectOption("#captureType", "private");
+    await picker.fill("#captureTitle", title);
+    await picker.click("#captureSave");
+    await picker.fill("#vaultSecret","test"); await picker.fill("#vaultConfirm","test");
+    await picker.click("#vaultSubmit");
+    await picker.waitForSelector("#vaultEditor");
+    assert.equal(await picker.inputValue("#captureContent"), "");
+    assert.equal(await picker.inputValue("#vaultTitle"), title);
+    assert.equal(await picker.inputValue("#vaultContent"), text);
+    await picker.locator("#vaultStatus").filter({hasText:"Encrypted draft saved"}).waitFor();
+    const before = (await (await localFetch(server.base + "/api/vault")).json()).revision;
+    const browserStorage = await picker.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
+    const extensionStorage = await worker.evaluate(async () => JSON.stringify([await chrome.storage.local.get(), await chrome.storage.session.get()]));
+    const closed = picker.waitForEvent("close", { timeout: 12000 });
+    await picker.getByRole("button", {name:"Save private prompt"}).click();
+    await closed;
+    const record = await (await localFetch(server.base + "/api/vault")).json();
+    assert.notEqual(record.revision, before);
+    assert.deepEqual((await server.state()).store, original);
+    const config = (await (await localFetch(server.base + "/api/mcp-config")).json()).mcpServers["prompt-keeper"];
+    const [list, search] = callMcp(config, [["prompts/list",{}], ["tools/call",{name:"search_prompts", arguments:{query:"Secluded"}}]]);
+    assert.equal(JSON.parse(search.result.content[0].text).total, 0);
+    for (const value of [title, "Secluded selection"]) {
+      assert.ok(!JSON.stringify([sent, browserStorage, extensionStorage, record, list]).includes(value));
+    }
+    assert.equal(await page.locator("body").getAttribute("data-sent"), null);
+    const check = await context.newPage();
+    await check.goto(server.base);
+    await check.click("#privatePromptsBtn");
+    await check.fill("#vaultSecret", "test"); await check.click("#vaultSubmit");
+    await check.locator("#vaultList button").filter({hasText:title}).click();
+    assert.equal(await check.inputValue("#vaultContent"), text);
+    await check.close();
+  });
+  await t.test("closing private capture before unlock discards the selection", async () => {
+    const before = await server.state();
+    const picker = await selectText("Closing without saving");
+    await picker.selectOption("#captureType", "private");
+    await picker.click("#captureSave");
+    await picker.waitForSelector("#vaultSecret");
+    const closed = picker.waitForEvent("close", { timeout: 12000 });
+    await picker.keyboard.press("Escape");
+    await closed;
+    assert.deepEqual((await server.state()).store, before.store);
+  });
 });

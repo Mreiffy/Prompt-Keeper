@@ -52,6 +52,8 @@ The picker verifies the chosen text before inserting it. If a prompt changed whi
 
 ## Private prompts
 
+To save a selection directly to Private, choose **Save as → Private prompt** in the browser capture window or **New prompt**. Select **Continue to Private**, unlock or set up your vault, review the text and choose **Save private prompt**. Closing before unlock clears the selection. After unlock, closing keeps a separate encrypted draft on this device. Choose **Discard draft** to remove it. The selection stays out of the regular library, exports, shared banks and MCP.
+
 Open **Private prompts** in the library navigation. Choose a nonempty password or a PIN of 8–16 digits. The eye beside each field shows or hides what you type. Use **New private prompt** to create an entry, then choose **Save private prompt**. Closing the vault or leaving it idle for five minutes locks it. As you type, an encrypted draft is saved in the current app or browser profile. Unlock again to resume it, then save or discard your changes.
 
 After creating your vault, choose **Use Touch ID on this Mac** or **Use a passkey on this device** on supported hardware. You can also enroll later inside the vault. Device unlock is the first option the next time you open it. The native Mac app uses Touch ID and the Secure Enclave. At `localhost`, supported browsers can use a device or nearby-phone passkey with user verification and the WebAuthn PRF extension, including Face ID, fingerprint, and Windows Hello configurations.

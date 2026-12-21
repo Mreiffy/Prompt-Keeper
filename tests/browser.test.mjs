@@ -37,6 +37,11 @@ const textIncludes = (page, selector, text) => page.waitForFunction(({ selector,
 async function createPrompt(page, title, content) {
   await page.click("#newPromptBtn"); await page.fill("#captureTitle", title); await page.fill("#captureContent", content); await page.locator('#captureForm button[type="submit"]').click(); await saved(page);
 }
+async function startPrivateCapture(page, title, content) {
+  await page.click("#newPromptBtn"); await page.selectOption("#captureType", "private");
+  await page.fill("#captureTitle", title); await page.fill("#captureContent", content);
+  await page.click("#captureSave");
+}
 async function edit(page, id) { if (id) await page.locator(`[data-prompt-id="${id}"] .card-select`).click(); await page.click("#editToggleBtn"); }
 
 test("a fresh library opens with the Essentials and matches the Discover catalog", async t => {
@@ -760,6 +765,68 @@ test("private password vault locks, persists, and stays out of regular data", as
   assert.deepEqual(errors, []);
 });
 
+test("private capture clears on cancellation or lock and preserves an earlier encrypted draft", async t => {
+  const { page, server, errors, external } = await setup(t, { audit:true });
+  const original = (await server.state()).store;
+  const title = "Isolated selection", body = "  Private material\nPreserve the indent.\n";
+  const drafts = () => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("promptKeeper.privateDraft.")));
+  await page.click("#newPromptBtn");
+  await page.fill("#captureContent", fixtures[0].content);
+  await textIncludes(page, "#similarText", "Already saved");
+  await page.setViewportSize({width:612, height:470});
+  await page.selectOption("#captureType","private");
+  assert.equal(await page.locator("#similarNotice").isVisible(), false);
+  assert.equal(await page.locator("#captureSave").innerText(), "Continue to Private");
+  assert.ok(await page.locator("#captureDialog").evaluate(el => el.scrollHeight <= el.clientHeight + 1));
+  await page.setViewportSize({width:1440, height:1000});
+  await page.fill("#captureTitle", title);
+  await page.fill("#captureContent", body);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector("#captureContent").value);
+  assert.equal(await page.inputValue("#captureTitle"), "");
+  await startPrivateCapture(page, title, body);
+  await page.waitForSelector("#vaultSecret");
+  await page.evaluate(() => window.dispatchEvent(new Event("promptKeeperLockPrivate")));
+  assert.equal(await page.isVisible("#vaultDialog"), false);
+  assert.equal(await page.inputValue("#captureContent"), "");
+  assert.deepEqual(await drafts(), []);
+  assert.equal((await (await fetch(server.base+"/api/vault")).json()).vault, null);
+
+  await page.click("#privatePromptsBtn");
+  await page.fill("#vaultSecret", "test"); await page.fill("#vaultConfirm", "test"); await page.click("#vaultSubmit");
+  await page.click("#vaultNew"); await page.fill("#vaultTitle", "Earlier draft"); await page.fill("#vaultContent", "Earlier edits");
+  await page.click("#vaultLock");
+  const [earlier] = await drafts();
+  assert.ok(earlier);
+  await startPrivateCapture(page, title, body);
+  await page.fill("#vaultSecret", "wrong"); await page.click("#vaultSubmit");
+  await textIncludes(page, "#vaultStatus", "Could not unlock");
+  assert.equal(await page.inputValue("#vaultTitle"), "");
+  await page.fill("#vaultSecret", "test"); await page.click("#vaultSubmit");
+  await page.waitForSelector("#vaultEditor");
+  await textIncludes(page, "#vaultStatus", "Encrypted draft saved");
+  assert.equal(await page.inputValue("#vaultContent"), body);
+  assert.equal(await page.locator("#vaultList").textContent(), "");
+  assert.equal((await drafts()).length, 2);
+  assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes(title));
+  await page.addScriptTag({path:process.env.PROMPT_KEEPER_AXE_PATH || require.resolve("axe-core/axe.min.js")});
+  assert.deepEqual(await page.evaluate(async () => (await axe.run({runOnly:["color-contrast","label","button-name"]})).violations.map(v=>v.id)), []);
+  await page.getByRole("button",{name:"Save private prompt"}).click();
+  await textIncludes(page,"#vaultStatus","Private prompt saved");
+  assert.deepEqual(await drafts(), [earlier]);
+  await page.click("#vaultList [data-draft]");
+  assert.equal(await page.inputValue("#vaultContent"), "Earlier edits");
+  await page.click("#vaultLock");
+  await startPrivateCapture(page, "Disposable selection", "Discard me");
+  await page.fill("#vaultSecret", "test"); await page.click("#vaultSubmit");
+  await page.click("#vaultDiscard"); await page.click("#confirmAcceptBtn");
+  await textIncludes(page,"#vaultStatus","Draft discarded");
+  assert.deepEqual(await drafts(), [earlier]);
+  await page.click("#vaultLock");
+  assert.deepEqual((await server.state()).store, original);
+  assert.deepEqual(errors, []); assert.deepEqual(external, []);
+});
+
 test("changing recovery credentials keeps vault contents and rejects stale writers", async t => {
   const { page, context, server } = await setup(t);
   const openVault = async (tab, password) => {
@@ -808,9 +875,16 @@ test("PIN vault supports a user-verified platform passkey and PIN fallback", asy
   await page.click("#vaultDeviceSetup"); await textIncludes(page, "#vaultStatus", "Device unlock enabled");
   await page.click("#vaultChangeCredential"); await page.fill("#vaultCurrent","14725836");
   await page.fill("#vaultSecret","96385274"); await page.fill("#vaultConfirm","96385274"); await page.click("#vaultSubmit"); await textIncludes(page,"#vaultStatus","PIN changed");
-  await page.click("#vaultLock"); await page.click("#privatePromptsBtn"); await page.locator("#vaultDeviceUnlock").waitFor();
+  await page.click("#vaultLock");
+  await startPrivateCapture(page, "Passkey capture", "Only after device verification.");
+  await page.locator("#vaultDeviceUnlock").waitFor();
   assert.equal(await page.evaluate(() => document.activeElement.id), "vaultDeviceUnlock"); await page.click("#vaultDeviceUnlock");
-  await page.locator("#vaultWorkspace").waitFor();
+  await page.locator("#vaultEditor").waitFor();
+  assert.equal(await page.inputValue("#vaultContent"), "Only after device verification.");
+  await page.getByRole("button", {name:"Save private prompt"}).click();
+  await textIncludes(page, "#vaultStatus", "Private prompt saved");
+  await page.click("#vaultLock"); await page.click("#privatePromptsBtn"); await page.click("#vaultDeviceUnlock");
+  await textIncludes(page, "#vaultList", "Passkey capture");
   await page.click("#vaultDeviceSetup"); await textIncludes(page, "#vaultStatus", "disabled");
   await page.click("#vaultLock"); await page.click("#privatePromptsBtn"); await page.locator("#vaultSecret").waitFor();
   assert.equal(await page.locator("#vaultDeviceUnlock").isVisible(), false);

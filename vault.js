@@ -56,7 +56,7 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
       current.key = null;
       current.entries = [];
       current.drafts = [];
-      current.draft = current.backup = null;
+      current.draft = current.backup = current.capture = null;
       current = null;
     }
     auth.reset();
@@ -177,7 +177,7 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
       : view.changing ? "Choose a new vault credential. Older backups open with the password or PIN used when they were made."
       : creating
       ? "Keep your password or PIN for recovery." + (view.canUseDevice ? (touchId ? " You can enable Touch ID next." : " You can enable a passkey next.") : "")
-      : "Unlock your encrypted vault.";
+      : view.capture ? "Unlock to review your private prompt." : "Unlock your encrypted vault.";
     const enrolled = !view.backup && !choosing && view.canUseDevice && deviceBinding(view.vault.id);
     deviceUnlock.hidden = !enrolled;
     deviceUnlock.textContent = touchId ? "Unlock with Touch ID" : "Unlock with passkey";
@@ -192,10 +192,11 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     byId("vaultRestoreCancel").textContent = view.changing ? "Cancel" : "Cancel restore";
     byId("vaultRestoreCancel").hidden = !view.backup && !view.changing;
   }
-  async function open() {
+  function open(capture = null, { closeOnFinish = false } = {}) {
     if (dialog.open) return;
     forget();
-    current = { controller: new AbortController(), entries: [], drafts: [], editId: null };
+    current = { controller: new AbortController(), entries: [], drafts: [], editId: null, capture, closeOnFinish };
+    byId("vaultWorkspace").toggleAttribute("data-capture", Boolean(capture));
     dialog.showModal();
     run(async view => {
       status("Opening private prompts…");
@@ -224,6 +225,8 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     view.revision = record.revision;
   }
   function showList(view) {
+    // A capture window should only show the selection being reviewed.
+    if (byId("vaultWorkspace").hasAttribute("data-capture")) return;
     byId("vaultEmpty").hidden = view.entries.length + view.drafts.length > 0;
     list.replaceChildren(...view.entries.map(item => {
       const button = document.createElement("button");
@@ -306,7 +309,12 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     } catch { if (current === view) status("Draft recovery storage is unavailable.", true); }
     if (current !== view) return;
     controls.disabled = false;
-    if (view.drafts.length === 1) resumeDraft(view, view.drafts[0]);
+    if (view.capture) {
+      // Give this selection a separate encrypted draft. Leave earlier drafts intact.
+      showEditor(view, null, view.capture);
+      view.capture = null;
+      rememberDraft();
+    } else if (view.drafts.length === 1) resumeDraft(view, view.drafts[0]);
     else { showList(view); (byId("vaultDeviceOffer").hidden ? byId("vaultNew") : deviceSetup).focus(); }
   }
   async function writeEntries(view, entries) {
@@ -320,11 +328,13 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     view.editId = null;
     editor.reset();
     editor.hidden = true;
+    if (view.closeOnFinish) { lock(); return; }
+    byId("vaultWorkspace").removeAttribute("data-capture");
     showList(view);
     byId("vaultNew").focus();
   }
 
-  byId("privatePromptsBtn").addEventListener("click", open);
+  byId("privatePromptsBtn").addEventListener("click", () => open());
   byId("vaultClose").addEventListener("click", closeVault);
   byId("vaultLock").addEventListener("click", closeVault);
   dialog.addEventListener("cancel", event => { event.preventDefault(); void closeVault(); });
@@ -480,7 +490,7 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
   editor.addEventListener("input", rememberDraft);
   byId("vaultDiscard").addEventListener("click", async () => {
     const view = current;
-    if (await mayDiscard() && current === view) { finishEditing(view); status("Draft discarded."); }
+    if (await mayDiscard() && current === view) { status("Draft discarded."); finishEditing(view); }
   });
   editor.addEventListener("submit", event => {
     event.preventDefault();
@@ -489,7 +499,7 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
       if (!entry.title || !entry.content.trim()) throw new Error("Enter a name and prompt.");
       const entries = view.editId ? view.entries.map(item => item.id === view.editId ? entry : item) : [...view.entries, entry];
       await writeEntries(view, entries);
-      if (current === view) { finishEditing(view); status("Private prompt saved."); }
+      if (current === view) { status("Private prompt saved."); finishEditing(view); }
     });
   });
   const clearPrivate = byId("clearPrivateClipboard");
@@ -524,4 +534,5 @@ export function setupVault({ copyText, confirmAction, downloadJson }) {
     await writeEntries(view, view.entries.filter(item => item.id !== view.editId));
     if (current === view) { finishEditing(view); status("Private prompt deleted."); }
   }));
+  return { capture: open };
 }

@@ -324,6 +324,12 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 #captureForm .dialog-heading { margin-bottom: 0; }
 #captureForm .dialog-footer { margin-top: 3px; }
 #captureContent { min-height: 200px; font-size: 13px; line-height: 1.75; }
+@media (max-height: 620px) {
+  #captureDialog, #vaultDialog:has(#vaultWorkspace[data-capture]) { padding: 16px; max-height: calc(100dvh - 24px); }
+  #captureForm { gap: 12px; }
+  #captureContent { min-height: 96px; height: clamp(96px, 100dvh - 360px, 186px); }
+  #vaultWorkspace[data-capture] #vaultContent { height: clamp(96px, 100dvh - 334px, 144px); }
+}
 #reviewDialog { width: min(720px, calc(100% - 32px)); }
 #launcherDialog { width: min(640px, calc(100% - 24px)); padding: 0; max-height: calc(100dvh - 32px); }
 .launcher-top { display: flex; align-items: center; padding: 15px 18px; gap: 4px; }
@@ -519,6 +525,8 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 #vaultList button:hover { background: var(--hover); }
 #vaultList button[aria-pressed=true] { background: var(--blue-soft); color: var(--blue); }
 #vaultEditor, .vault-footer { border-top: 1px solid var(--line); padding-top: 16px; }
+#vaultWorkspace[data-capture] > :not(#vaultEditor) { display: none; }
+#vaultWorkspace[data-capture] #vaultEditor { border: 0; padding-top: 0; }
 .vault-footer .vault-actions { margin-top: 8px; }
 #vaultStatus:not(:empty) { margin-top: 14px; }
 #vaultStatus[data-error] { color: var(--danger); }
