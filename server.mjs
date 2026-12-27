@@ -11,6 +11,7 @@ import { checkForUpdate, installedRelease } from "./release.mjs";
 import { portableBackups } from "./portable-backup.mjs";
 import { readAgentAccess, writeAgentAccess } from "./agent-access.mjs";
 import { isCommand } from "./template.js";
+import { createPhoneBridge } from "./phone.mjs";
 import { colorField } from "./prompt-colors.js";
 import { readVault, validVault, writeVault } from "./vault-store.mjs";
 
@@ -48,7 +49,7 @@ const SECURITY_HEADERS = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
   "Cache-Control": "no-store",
 };
-const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/preferences.js", "/prompt-colors.js", "/browser-access.js", "/appearance.js", "/template.js", "/vault.js", "/shared.js", "/vault-crypto.js", "/vault-format.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
+const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/preferences.js", "/phone-settings.js", "/vendor/uqr-0.1.3.js", "/prompt-colors.js", "/browser-access.js", "/appearance.js", "/template.js", "/vault.js", "/shared.js", "/vault-crypto.js", "/vault-format.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -204,6 +205,18 @@ function normalizeStore(raw) {
 const sharedRequest = sharedBanksClient(DATA_DIR);
 const storage = new LibraryStorage(DATA_DIR, { normalize: normalizeStore, starter: starterStore });
 const portable = portableBackups(storage, DATA_DIR);
+const phone = createPhoneBridge({
+  securityHeaders: SECURITY_HEADERS, readBody: readRequestBody,
+  library: {
+    read: readStoreRecord, write: writeStore, index: () => storage.currentPrompts(),
+    revision: () => storage.revision(), release: installedRelease,
+    agentMode: () => readAgentAccess(DATA_DIR).mode,
+  },
+});
+process.once("exit", () => phone.stop());
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.once(signal, () => { phone.stop(); process.exit(0); });
+}
 function readStoreRecord(ids) {
   try {
     return storage.read(ids);
@@ -488,6 +501,12 @@ async function handleApi(req, res, url) {
       sendJson(res, 200, result);
       return;
     }
+    // Native Quit can revoke the phone without a browser session or library access.
+    if (req.method === "POST" && url.pathname === "/api/phone/stop" &&
+        localAccess.canStopPhone(req.headers["x-prompt-keeper-stop-phone"])) {
+      phone.stop();
+      return sendJson(res, 200, phone.status());
+    }
     if (!localAccess.authorized(req.headers["x-prompt-keeper-access"])) {
       res.setHeader("X-Prompt-Keeper-Authorization", "required");
       throw new HttpError(401, "Connect this browser from Prompt Keeper on this computer.");
@@ -500,6 +519,14 @@ async function handleApi(req, res, url) {
     if (req.method !== "GET") {
       if (req.headers["x-prompt-keeper-token"] !== SESSION_TOKEN) throw new HttpError(403, "Your app session changed. Reload before making changes.");
       if (req.headers["content-type"]?.split(";")[0].trim() !== "application/json") throw new HttpError(415, "Use application/json.");
+    }
+    if (url.pathname === "/api/phone") {
+      if (req.method === "GET") return sendJson(res, 200, phone.status());
+      if (req.method === "POST") {
+        const request = JSON.parse(await readRequestBody(req));
+        return sendJson(res, 200, await phone.control(request));
+      }
+      throw new HttpError(405, "Method not allowed.");
     }
     if (req.method === "GET" && url.pathname === "/api/shared/session") {
       sendJson(res, 200, { sessionToken: SESSION_TOKEN });
@@ -522,7 +549,7 @@ async function handleApi(req, res, url) {
     }
     if (packagedWindows && req.method === "POST" && url.pathname === "/api/quit") {
       if (running) throw new HttpError(409, "Wait for the running task to finish.");
-      res.once("finish", () => { companion?.close(); server.close(); });
+      res.once("finish", () => { phone.stop(); companion?.close(); server.close(); });
       sendJson(res, 200, { closed: true });
       return;
     }

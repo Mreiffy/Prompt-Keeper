@@ -1,3 +1,4 @@
+import { setupPhone } from "./phone-settings.js";
 import { setupPreferences, setupUpdates, setupPortable } from "./preferences.js";
 import { appFetch as fetch, initializeLocalAccess } from "./browser-access.js";
 import { commandCollection, extractVariables, isCommand, itemText, itemVariables, inputControl, inputOptions } from "./template.js";
@@ -2585,6 +2586,7 @@ els.emptyNewBtn.addEventListener("click", createPrompt);
 els.settingsBtn.addEventListener("click", () => {
   $("#quitDesktop").hidden = !state.meta.canQuit;
   void preferences.refresh();
+  void phone.refresh();
   els.settingsLibraryCount.textContent = `${countLabel(state.prompts.length, "item")}, including Trash. Set up encrypted folder backups here.`;
   els.settingsTools.textContent = [state.meta.tools?.codexExec ? "Codex available" : "Codex not found", state.meta.tools?.claudePrint ? "Claude available" : "Claude not found"].join(" / ");
   els.settingsDialog.showModal();
@@ -3267,6 +3269,10 @@ setupSharedBanks({
     return true;
   },
 });
+const phone = setupPhone({
+  headers: requestHeaders, prompts: () => state.prompts, selected: selectedPrompt, confirmAction,
+  refreshLibrary: () => { if (idleLibrary()) void refreshLibrary("idle"); },
+});
 const vault = setupVault({ copyText, confirmAction, downloadJson });
 setupPortable({ headers: requestHeaders, review: reviewBackup, native: nativeMessage });
 const preferences = setupPreferences({
@@ -3275,6 +3281,7 @@ const preferences = setupPreferences({
 });
 void preferences.refresh();
 loadStore().then(() => {
+  if (!LAUNCHER_MODE) void phone.refresh();
   if (LAUNCHER_MODE) openLauncher({ refresh: false });
   else {
     const url = new URL(location.href);

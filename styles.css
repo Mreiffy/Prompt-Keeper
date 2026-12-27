@@ -769,3 +769,43 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 @media (max-width: 760px), (pointer: coarse) {
   :is(input:not([type=checkbox],[type=radio],[type=file]), textarea, select) { font-size: 16px !important; }
 }
+/* iPhone access is separate from same-computer browser access. */
+#phoneIndicator { color: var(--green); background: var(--green-soft); }
+#phoneDialog { width: min(486px, calc(100% - 32px)); }
+#phoneDialog .dialog-heading { margin-bottom: 16px; }
+#phoneDialog p, .phone-network, #phoneManual { font-size: 13px; line-height: 1.55; color: var(--secondary); }
+#phoneDialog .muted { font-size: 12px; color: var(--muted); }
+#phoneIntro, #phoneActive, #phonePair { padding-bottom: 18px; }
+#phoneActive h3 { color: var(--green); font-size: 15px; margin-block: 4px; }
+#phoneActive svg { margin: -3px 3px 0 0; }
+.phone-network { display: flex; align-items: center; gap: 9px; padding: 10px 12px; margin-top: 12px; border-radius: var(--radius); background: var(--soft); }
+.phone-network > svg { color: var(--blue); }
+.phone-network .mini-btn { margin-left: auto; }
+.phone-certificate { margin-top: 10px; }
+#phoneItems label { overflow-wrap: anywhere; }
+#phoneForm { display: grid; gap: 12px; }
+#phoneForm .field { margin: 0; }
+#phoneItems { margin: 6px 0; max-height: min(180px, 24dvh); overflow-y: auto; overscroll-behavior: contain; color: var(--secondary); font-size: 13px; }
+#phoneItems label { padding: 8px 5px; }
+#phoneItems label + label { border-top: 1px solid var(--line); }
+#phoneItems label:hover { background: var(--soft); }
+#phonePair { text-align: center; }
+#phoneQR { display: block; margin: 0 auto 14px; max-width: 100%; border-radius: 10px; }
+#phonePair h3 { font-size: 16px; margin-bottom: 5px; }
+#phoneManual { margin-top: 14px; }
+#phoneManual summary { color: var(--blue); font-weight: 550; }
+#phoneManual p { margin: 10px 0 4px; }
+.phone-address { display: flex; gap: 8px; align-items: center; justify-content: center; }
+#phoneURL { overflow-wrap: anywhere; user-select: all; }
+#phonePIN { display: block; letter-spacing: .06em; font: 600 23px/1.6 var(--mono); color: var(--ink); }
+#phoneStatus:not(:empty) { margin-top: 10px; }
+#phoneActions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-top: 16px; margin-top: 14px; border-top: 1px solid var(--line); }
+@media (max-width: 760px) {
+  #phoneDialog :is(.check-line, button, select) { min-height: 44px; }
+  .top-actions:has(#phoneIndicator:not([hidden])) #newPromptBtn { width: 44px; }
+  .top-actions:has(#phoneIndicator:not([hidden])) #newPromptBtn span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+}
+@media (max-width: 365px) {
+  .brand-block:has(+ .top-actions #phoneIndicator:not([hidden])) .brand-mark { display: none; }
+  .top-actions { gap: 0; }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "Prompt Keeper",
+  "short_name": "Prompt Keeper",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8fafb",
+  "theme_color": "#f8fafb",
+  "icons": [
+    { "src": "/phone-icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

@@ -18,6 +18,7 @@
       <div class="workspace-label"><i data-lucide="folder-lock"></i><span>Personal workspace</span></div>
       <div class="top-actions">
         <span id="saveState" class="save-state" role="status">Loading library</span><button id="retrySaveBtn" class="mini-btn" type="button" hidden>Retry save</button>
+        <button id="phoneIndicator" class="icon-btn" type="button" aria-label="Manage iPhone access" aria-haspopup="dialog" title="Manage iPhone access" hidden><i data-lucide="smartphone"></i></button>
         <button id="quickLaunchBtn" class="icon-btn" type="button" title="Quick launcher" aria-label="Quick launcher"><i data-lucide="command"></i></button>
         <button id="settingsBtn" class="icon-btn" type="button" title="Workspace settings" aria-label="Workspace settings"><i data-lucide="settings-2"></i></button>
         <button id="newPromptBtn" class="btn primary" type="button"><i data-lucide="plus"></i><span>New prompt</span></button>
@@ -276,6 +277,57 @@
       <div class="dialog-footer"><span id="agentStatus" role="status" class="muted"></span><button class="btn primary" id="agentSave" type="submit">Save access</button></div>
     </form>
   </dialog>
+  <dialog id="phoneDialog" aria-labelledby="phoneHeading">
+    <div class="dialog-heading">
+      <h2 id="phoneHeading">iPhone access</h2>
+      <button id="phoneClose" class="icon-btn" type="button" aria-label="Close iPhone access"><i data-lucide="x"></i></button>
+    </div>
+    <div id="phoneIntro">
+      <p>Use Prompt Keeper in Safari while this computer is awake. Sign in to Tailscale with the same account on both devices.</p>
+      <div class="phone-network">
+        <i data-lucide="shield-check" aria-hidden="true"></i>
+        <span id="phoneCheck" role="status"></span>
+        <button id="phoneRetry" class="mini-btn" type="button" hidden>Check again</button>
+      </div>
+      <p class="muted phone-certificate">Private HTTPS uses a certificate that lists this computer’s Tailscale name in public certificate logs. Your prompts stay private.</p>
+    </div>
+    <section id="phonePair" hidden>
+      <img id="phoneQR" width="200" height="200" alt="Pairing QR code. You can also use the address and number below." hidden>
+      <h3>Scan with your iPhone camera</h3>
+      <p id="phoneExpires"></p>
+      <details id="phoneManual">
+        <summary>Enter a code instead</summary>
+        <p>Open this address in Safari, then enter the eight digits.</p>
+        <div class="phone-address"><span id="phoneURL"></span><button type="button" class="icon-btn" id="phoneCopy" aria-label="Copy iPhone address"><i data-lucide="copy"></i></button></div>
+        <strong id="phonePIN"></strong>
+      </details>
+    </section>
+    <section id="phoneActive" hidden>
+      <h3><i data-lucide="smartphone" aria-hidden="true"></i> iPhone paired</h3>
+      <p id="phoneUntil"></p>
+    </section>
+    <form id="phoneForm">
+      <label class="field"><span class="field-label">Available on iPhone</span>
+        <select id="phoneMode" class="settings-select">
+          <option value="selected">Only prompts I choose</option>
+          <option value="regular">All regular prompts</option>
+        </select>
+      </label>
+      <div id="phoneSelection">
+        <input type="search" id="phoneFilter" autocomplete="off" placeholder="Find prompts" aria-label="Find prompts to share with iPhone">
+        <div id="phoneItems" role="group" aria-label="Prompts available on iPhone"></div>
+        <p id="phoneCount" class="muted"></p>
+      </div>
+      <label class="check-line"><input type="checkbox" id="phoneEdit">Allow creating and editing prompts</label>
+      <p class="muted" id="phoneScopeHint">Private prompts, terminal commands, notes and history stay on this computer.</p>
+      <button id="phoneStart" class="btn primary" type="submit" disabled>Start pairing</button>
+    </form>
+    <p id="phoneStatus" role="status"></p>
+    <div id="phoneActions" hidden>
+      <button type="button" id="phoneStop" class="btn danger">Turn off</button>
+      <button type="button" id="phoneReplace" class="btn">New code</button>
+    </div>
+  </dialog>
   <dialog id="settingsDialog" aria-labelledby="settingsHeading"><div class="dialog-heading"><h2 id="settingsHeading">Workspace settings</h2><button id="settingsCloseBtn" class="icon-btn" title="Close settings" aria-label="Close settings"><i data-lucide="x"></i></button></div><div class="settings-section">
     <div class="settings-row">
       <label class="field-label" for="appearanceMode">Appearance</label>
@@ -287,6 +339,9 @@
     </div>
     <div class="settings-row"><div><h3>Storage</h3><p>Private, on this device</p></div><span class="status-badge"><span class="storage-dot"></span>Local</span></div><div class="settings-row"><div><h3>Regular prompt backups</h3><p id="settingsLibraryCount"></p></div><div class="inline-actions"><button id="openBackupsBtn" class="btn ghost small"><i data-lucide="history"></i>Backups</button><button id="importBtn" class="btn ghost small"><i data-lucide="upload"></i>Import</button><button id="exportBtn" class="btn ghost small"><i data-lucide="download"></i>Export</button></div></div><input id="importFile" type="file" accept="application/json,.json" hidden /><div class="settings-row"><div><h3>Chat integrations</h3><p>Use regular prompts in browser chats and agents.</p></div><button id="chatSettings" class="btn small" type="button">Set up chat</button></div>
     <div class="settings-row"><div><h3>Agent access</h3><p id="agentSummary">Choose which prompts MCP agents can read.</p></div><button id="manageAgents" class="btn small" type="button">Manage access</button></div>
+    <div class="settings-row"><div><h3>iPhone access</h3><p id="phoneSummary">Use selected prompts in Safari over Tailscale.</p></div>
+      <button id="phoneSettings" type="button" class="btn small" aria-haspopup="dialog">Connect iPhone</button>
+    </div>
     <div class="settings-row"><div><h3>Browser access</h3><p>Connect a browser or chat extension on this computer.</p></div><div class="shared-actions"><button id="browserCodeBtn" type="button" class="btn small">Get code</button><button id="forgetBrowsersBtn" type="button" class="btn ghost small">Forget browsers</button></div></div>
     <div id="browserCodePanel" hidden><label class="field-label" for="issuedBrowserCode">One-time browser code · expires in five minutes</label><input id="issuedBrowserCode" readonly autocomplete="off" spellcheck="false"></div>
     <div class="settings-row"><div><h3>Local tools</h3><p id="settingsTools"></p></div><i data-lucide="terminal"></i></div>

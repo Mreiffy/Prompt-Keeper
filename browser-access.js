@@ -47,6 +47,23 @@ async function resume() {
   access = (await exchange({ action: "resume", id: saved.id, nonce, signature })).access;
   return true;
 }
+// Phone pages have a separate HTTPS origin and never use the desktop handoff dialog.
+export async function connectProfile(code) {
+  if (code) await enroll(code);
+  else if (!await resume()) return null;
+  return access;
+}
+
+export async function forgetProfile() {
+  access = null;
+  const db = await profileDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("profile", "readwrite");
+    tx.objectStore("profile").delete("identity");
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(tx.error);
+  });
+}
 function askForCode(reason) {
   const dialog = document.getElementById("localAccessDialog"), form = document.getElementById("localAccessForm");
   const input = document.getElementById("localAccessCode"), message = document.getElementById("localAccessStatus");
