@@ -47,8 +47,10 @@ test("only an authorized desktop session can grant a valid selection, native Qui
   assert.deepEqual(await app.control(), { state: "off" });
   for (const ids of [[], ["missing"], ["one", "legacy"], ["command"], ["trash"]])
     assert.equal((await app.control({ ...start, ids })).problem, "selection");
+  for (const days of [0, "7", 30, null]) assert.equal((await app.control({ ...start, days })).problem, "selection");
   const pairing = await app.control(start);
   assert.equal(pairing.state, "pairing");
+  assert.equal(pairing.days, 1);
   const stop = stopPhoneToken(readControlKey(app.data, new URL(app.base).port));
   assert.equal((await fetch(url, { headers: auth(stop) })).status, 401);
   assert.equal((await fetch(url + "/stop", { method: "POST" })).status, 401);
@@ -204,14 +206,29 @@ test("expiry also applies after sleep, and closing the foreground proxy revokes 
   pin = (await bridge.control(start)).pin;
   old();
   assert.equal(bridge.status().state, "pairing");
-  const host = endpoint.host;
-  const res = await fetch("http://" + host + "/api/access", { method: "POST",
-    headers: { "x-forwarded-host": host, "x-forwarded-proto": "https", "tailscale-user-login": "me",
-      origin: "https://" + host, "content-type": "application/json" } });
-  assert.equal(res.status, 200);
-  await res.json();
+  async function join() {
+    const host = endpoint.host;
+    const res = await fetch("http://" + host + "/api/access", { method: "POST",
+      headers: { "x-forwarded-host": host, "x-forwarded-proto": "https", "tailscale-user-login": "me",
+        origin: "https://" + host, "content-type": "application/json" } });
+    assert.equal(res.status, 200);
+    await res.json();
+  }
+  await join();
   assert.equal(bridge.status().state, "paired");
+  assert.equal(bridge.status().until, clock + 24 * 60 * 60_000);
   clock += 24 * 60 * 60_000;
+  assert.equal(bridge.status().state, "off");
+  assert.ok(signal.aborted);
+  const extended = await bridge.control({ ...start, days: 7 });
+  assert.equal(extended.until, clock + 5 * 60_000);
+  pin = extended.pin;
+  await join();
+  const end = clock + 7 * 24 * 60 * 60_000;
+  assert.equal(bridge.status().until, end);
+  clock = end - 1;
+  assert.equal(bridge.status().state, "paired");
+  clock = end;
   assert.equal(bridge.status().state, "off");
   assert.ok(signal.aborted);
 });

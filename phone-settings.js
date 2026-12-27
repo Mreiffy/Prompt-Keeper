@@ -36,7 +36,8 @@ export function setupPhone({ headers, prompts, selected, confirmAction, refreshL
     el("Count").textContent = count + " selected";
     button.disabled = busy || !ready || (mode.value === "selected" && !count && !edit.checked);
     el("Retry").disabled = el("Replace").disabled = busy;
-    el("ScopeHint").textContent = "Private prompts, terminal commands, notes and history stay on this computer." +
+    el("ScopeHint").textContent = (mode.value === "regular" ? "Includes future regular prompts. " : "") +
+      "Private prompts, terminal commands, notes and history stay on this computer." +
       (edit.checked ? " New prompts follow your agent access settings." : "");
   }
   function renderItems() {
@@ -66,13 +67,15 @@ export function setupPhone({ headers, prompts, selected, confirmAction, refreshL
     for (const id of ids) chosen.add(id);
     edit.checked = !!session.edit;
     mode.value = session.mode || "selected";
+    el("Duration").hidden = session.state !== "off";
+    el("Days").value = String(session.days || 1);
     filter.value = "";
     renderItems();
   }
   function showCheck(problem) {
     ready = !problem;
     el("Retry").hidden = ready;
-    el("Check").textContent = issues[problem] || "Tailscale is ready. Access turns off after 24 hours.";
+    el("Check").textContent = issues[problem] || "Tailscale is ready. You can turn access off at any time.";
     enableSubmit();
   }
   function display(next, reset = false) {
@@ -99,7 +102,7 @@ export function setupPhone({ headers, prompts, selected, confirmAction, refreshL
     if (paired) {
       ready = true;
       el("Until").textContent = (next.edit ? "Can edit" : "View only") + " · Turns off " +
-        new Date(next.until).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+        new Date(next.until).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     }
     if (pairing) {
       el("Pair").querySelector("h3").textContent = "Waiting for your iPhone";
@@ -143,7 +146,7 @@ export function setupPhone({ headers, prompts, selected, confirmAction, refreshL
     el("PIN").textContent = result.pin.slice(0, 4) + " " + result.pin.slice(4);
     el("URL").textContent = result.origin;
     el("Pair").querySelector("h3").textContent = "Scan with your iPhone camera";
-    el("Expires").textContent = "One use · Expires at " + new Date(result.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    el("Expires").textContent = "One use · Code expires at " + new Date(result.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     try {
       const { renderSVG } = await import("./vendor/uqr-0.1.3.js");
       if (!dialog.open || session.session !== result.session || session.state !== "pairing") return;
@@ -178,7 +181,10 @@ export function setupPhone({ headers, prompts, selected, confirmAction, refreshL
     } finally {
       busy = false;
       enableSubmit();
-      if (session.state !== "off" || dialog.open) { clearTimeout(timer); timer = setTimeout(refresh, 1500); }
+      if (session.state !== "off" || dialog.open) {
+        clearTimeout(timer);
+        timer = setTimeout(refresh, session.state === "off" ? 12_000 : 1500);
+      }
     }
   }
   function open() {
@@ -190,6 +196,7 @@ export function setupPhone({ headers, prompts, selected, confirmAction, refreshL
   el("Close").onclick = () => dialog.close();
   dialog.onclose = () => { clearCode(); el("Items").replaceChildren(); };
   filter.oninput = mode.onchange = renderItems;
+  filter.onkeydown = event => { if (event.key === "Enter") event.preventDefault(); };
   edit.onchange = enableSubmit;
   el("Items").onchange = ({ target }) => {
     if (target.checked) chosen.add(target.value);
@@ -199,7 +206,7 @@ export function setupPhone({ headers, prompts, selected, confirmAction, refreshL
   form.onsubmit = event => {
     event.preventDefault();
     if (!button.disabled) void change({ action: session.state === "paired" ? "update" : "start",
-      mode: mode.value, ids: [...chosen], edit: edit.checked });
+      mode: mode.value, ids: [...chosen], edit: edit.checked, days: Number(el("Days").value) });
   };
   el("Stop").onclick = () => change({ action: "stop" });
   el("Replace").onclick = async () => {

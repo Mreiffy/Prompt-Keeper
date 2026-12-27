@@ -782,11 +782,14 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .phone-network > svg { color: var(--blue); }
 .phone-network .mini-btn { margin-left: auto; }
 .phone-certificate { margin-top: 10px; }
-#phoneItems label { overflow-wrap: anywhere; }
+.phone-options { display: flex; flex-wrap: wrap; gap: 12px; }
+.phone-options label { flex: 2 1 200px; min-width: 0; }
+.phone-options #phoneDuration { flex: 1 1 130px; }
+.phone-options select { width: 100%; }
 #phoneForm { display: grid; gap: 12px; }
 #phoneForm .field { margin: 0; }
 #phoneItems { margin: 6px 0; max-height: min(180px, 24dvh); overflow-y: auto; overscroll-behavior: contain; color: var(--secondary); font-size: 13px; }
-#phoneItems label { padding: 8px 5px; }
+#phoneItems label { padding: 8px 5px; overflow-wrap: anywhere; }
 #phoneItems label + label { border-top: 1px solid var(--line); }
 #phoneItems label:hover { background: var(--soft); }
 #phonePair { text-align: center; }

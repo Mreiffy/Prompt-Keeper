@@ -55,7 +55,7 @@ function access(s, input, now) {
     if (!key || typeof input.code !== "string" || (input.code !== s.pin && !matches(input.code, s.secret))) return null;
     s.pin = s.secret = null;
     s.device = { key, id: random(), token: random(), challenges: new Map() };
-    s.until = now + 24 * 60 * minute;
+    s.until = now + s.days * 24 * 60 * minute;
     return { access: s.device.token, id: s.device.id };
   }
   const d = s.device;
@@ -104,7 +104,7 @@ export function createPhoneBridge({ library, securityHeaders, readBody,
     if (!valid(s)) return { state: "off" };
     if (!s.ready) return { state: "starting" };
     const { edit, ids } = s.scope;
-    return { state: s.device ? "paired" : "pairing", session: s.id, until: s.until,
+    return { state: s.device ? "paired" : "pairing", session: s.id, until: s.until, days: s.days,
       origin: "https://" + s.endpoint.host, edit, mode: ids ? "selected" : "regular", ids: ids ? [...ids] : [] };
   }
   function code(s) {
@@ -134,9 +134,10 @@ export function createPhoneBridge({ library, securityHeaders, readBody,
       return status();
     }
     if (input?.action !== "start" || valid(current)) return { problem: "changed" };
+    const { days = 1 } = input;
     const scope = policy(input, library.index);
-    if (!scope) return { problem: "selection" };
-    const s = current = { scope, controller: new AbortController(), until: now() + minute };
+    if (!scope || ![1, 7].includes(days)) return { problem: "selection" };
+    const s = current = { scope, days, controller: new AbortController(), until: now() + minute };
     try {
       const endpoint = s.endpoint = await inspect();
       if (endpoint.problem) { stop(s); return { problem: endpoint.problem }; }

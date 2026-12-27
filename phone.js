@@ -125,7 +125,10 @@ function toolbar() {
   $("new").hidden = !canEdit || view !== "list";
   $("back").hidden = view !== "reader";
   $("edit").hidden = !canEdit || view !== "reader";
-  $("cancelEdit").hidden = $("save").hidden = view !== "compose";
+  $("cancelEdit").hidden = view !== "compose";
+  $("save").hidden = !canEdit || view !== "compose";
+  for (const field of [$("title"), $("content")]) field.readOnly = !canEdit;
+  $("labelColor").disabled = $("favorite").disabled = !canEdit;
 }
 function show(next) {
   epoch++;
@@ -247,7 +250,9 @@ async function read(id) {
 }
 async function verifiedText() {
   const item = current, text = $("text").textContent;
-  const latest = await api("prompt", { id: item.id });
+  let latest;
+  try { latest = await api("prompt", { id: item.id }); }
+  catch (err) { failed(err); throw new Error("Reconnect to check the latest prompt."); }
   if (view !== "reader" || item !== current || $("text").textContent !== text) throw new Error("Review the prompt and try again.");
   if (item.version !== latest.version) {
     renderReader(latest, true);
@@ -356,6 +361,7 @@ async function save(asCopy) {
   } finally {
     saving = false;
     for (const control of controls) control.disabled = false;
+    toolbar();
   }
 }
 $("editor").onsubmit = event => { event.preventDefault(); void save(false); };
@@ -369,6 +375,7 @@ async function sync() {
     if (ticket !== epoch || saving) return;
     const opening = $("workspace").hidden;
     if (!data.unchanged) {
+      const editingChanged = canEdit !== data.edit;
       prompts = data.prompts;
       revision = data.revision;
       canEdit = data.edit;
@@ -376,15 +383,19 @@ async function sync() {
       $("accessLabel").textContent = canEdit ? "Can edit" : "View only";
       $("release").textContent = "Version " + data.release.version;
       $("connection").textContent = $("accessLabel").textContent + " · Turns off " +
-        new Date(data.until).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }) + ".";
+        new Date(data.until).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + ".";
       filters();
       renderList();
-      if ((current && !prompts.some(p => p.id === current.id)) || (view === "compose" && !canEdit)) {
-        current = null;
+      if (current && !prompts.some(p => p.id === current.id)) {
         dirty = false;
-        $("editor").reset();
         show("list");
         announce("Access changed on your computer.");
+      } else if (view === "compose" && editingChanged) {
+        // Read-only changes preserve an in-progress draft. Removing access to
+        // the underlying prompt or ending the session still clears it.
+        $("conflict").hidden = true;
+        announce(canEdit ? "Editing is available again." :
+          "Editing is off. Your draft is still here. Select its text to copy it, or allow editing on your computer.");
       } else if (view === "reader") {
         const latest = await api("prompt", { id: current.id });
         if (ticket !== epoch) return;
@@ -396,7 +407,7 @@ async function sync() {
     }
     $("workspace").hidden = false;
     $("join").hidden = true;
-    if (opening) show(view);
+    if (opening && view !== "compose") show(view);
     toolbar();
   } catch (err) { if (ticket === epoch) failed(err); }
 }

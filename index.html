@@ -289,7 +289,7 @@
         <span id="phoneCheck" role="status"></span>
         <button id="phoneRetry" class="mini-btn" type="button" hidden>Check again</button>
       </div>
-      <p class="muted phone-certificate">Private HTTPS uses a certificate that lists this computer’s Tailscale name in public certificate logs. Your prompts stay private.</p>
+      <p class="muted phone-certificate">HTTPS certificate logs publicly list this computer’s Tailscale name. The certificate contains no prompt text.</p>
     </div>
     <section id="phonePair" hidden>
       <img id="phoneQR" width="200" height="200" alt="Pairing QR code. You can also use the address and number below." hidden>
@@ -307,12 +307,20 @@
       <p id="phoneUntil"></p>
     </section>
     <form id="phoneForm">
-      <label class="field"><span class="field-label">Available on iPhone</span>
-        <select id="phoneMode" class="settings-select">
-          <option value="selected">Only prompts I choose</option>
-          <option value="regular">All regular prompts</option>
-        </select>
-      </label>
+      <div class="phone-options">
+        <label class="field"><span class="field-label">Available on iPhone</span>
+          <select id="phoneMode" class="settings-select">
+            <option value="selected">Only prompts I choose</option>
+            <option value="regular">All regular prompts</option>
+          </select>
+        </label>
+        <label class="field" id="phoneDuration"><span class="field-label">Allow access for</span>
+          <select id="phoneDays" class="settings-select">
+            <option value="1">24 hours</option>
+            <option value="7">7 days</option>
+          </select>
+        </label>
+      </div>
       <div id="phoneSelection">
         <input type="search" id="phoneFilter" autocomplete="off" placeholder="Find prompts" aria-label="Find prompts to share with iPhone">
         <div id="phoneItems" role="group" aria-label="Prompts available on iPhone"></div>

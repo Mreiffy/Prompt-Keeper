@@ -15,7 +15,7 @@ button svg { width: 20px; height: 20px; }
 button:focus-visible, [tabindex="-1"]:focus { outline-offset: 0; }
 [tabindex="-1"]:focus { outline: none; }
 .btn { font-size: 16px; min-height: 46px; border-radius: 11px; }
-select { border: 1px solid var(--control-border); border-radius: 8px; padding-inline: 10px; color: var(--ink); background: var(--surface); }
+select { min-width: 0; max-width: 100%; height: 46px; border: 1px solid var(--control-border); border-radius: 8px; padding-inline: 10px; color: var(--ink); background: var(--surface); }
 input, textarea, select { min-height: 46px; font-weight: 400; font-size: 16px; }
 input:not([type=file]), textarea { border-radius: 9px; }
 h1, h2, h3, p, label { overflow-wrap: anywhere; }
@@ -96,6 +96,15 @@ footer svg { width: 15px; color: var(--green); }
   #tools .btn { padding-inline: 10px; }
   h1 { font-size: 25px; }
   .filters button, #filterLabel { font-size: 13px; }
+}
+@media (max-height: 670px) {
+  header { margin-bottom: 12px; }
+  #meta { margin-bottom: 6px; }
+  #variables { margin-top: 12px; padding-block: 4px 14px; gap: 4px; }
+  #text { margin: 12px 0 18px; }
+  #editor { margin-block: 14px; gap: 10px; }
+  #editor textarea { height: clamp(128px, 24svh, 165px); min-height: 128px; }
+  #copyBar { padding-top: 9px; }
 }
 @media (max-height: 440px) {
   header, #copyBar { position: static; }

@@ -55,7 +55,11 @@ test("desktop pairing defaults to one read-only prompt, accepts a manual code an
   assert.equal(await desktop.locator("#phoneItems input").count(), 2);
   assert.equal(await desktop.locator("#phoneItems input:checked").count(), 1);
   assert.equal(await desktop.isChecked("#phoneEdit"), false);
+  assert.equal(await desktop.inputValue("#phoneDays"), "1");
+  await desktop.selectOption("#phoneDays", "7");
   await desktop.fill("#phoneFilter", "nothing matches");
+  await desktop.press("#phoneFilter", "Enter");
+  assert.equal((await app.control()).state, "off");
   assert.match(await desktop.textContent("#phoneItems"), /No matching/);
   assert.equal(await desktop.textContent("#phoneCount"), "1 selected");
   await desktop.click("#phoneStart");
@@ -77,6 +81,8 @@ test("desktop pairing defaults to one read-only prompt, accepts a manual code an
   await page.waitForSelector("#reader");
   assert.ok(await page.isHidden("#edit"));
   await desktop.waitForSelector("#phoneActive");
+  assert.equal((await app.control()).days, 7);
+  assert.ok(await desktop.isHidden("#phoneDays"));
   assert.ok(await desktop.isVisible("#phoneIndicator"));
   assert.equal(await desktop.textContent("#phonePIN"), "");
   assert.equal(await desktop.getAttribute("#phoneQR", "src"), null);
@@ -146,6 +152,16 @@ test("new prompts, changed permissions and conflicting edits stay safe in a narr
   assert.ok(created.favorite);
   await page.tap("#edit");
   await page.fill("#content", "Phone draft");
+  const update = async edit => {
+    await app.control({ action: "update", session: (await app.control()).session,
+      mode: "selected", ids: [created.id], edit });
+    await renew(page);
+    await page.waitForSelector("#save", { state: edit ? "visible" : "hidden" });
+    assert.equal(await page.inputValue("#content"), "Phone draft");
+    assert.equal(await page.isEditable("#content"), edit);
+  };
+  await update(false);
+  await update(true);
   await desktopEdit(app, created.id, "Desktop revision");
   await page.tap("#save");
   await page.waitForSelector("#conflict");
