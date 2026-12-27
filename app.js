@@ -578,11 +578,17 @@ function renderedPrompt() {
 function missingVariables() {
   return itemVariables(selectedPrompt()).filter((name) => !state.variables[name]?.trim());
 }
+function countLabel(count, noun) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+function wordCountLabel(text) {
+  return countLabel(text.trim().split(/\s+/).filter(Boolean).length, "word");
+}
 function refreshUsePreview() {
   const prompt = selectedPrompt();
   const empty = !prompt?.content.trim();
   const missing = missingVariables();
-  const hint = empty ? `Add ${isCommand(prompt) ? "command" : "prompt"} text in Edit` : missing.length ? `${missing.length} input${missing.length === 1 ? "" : "s"} to fill` : "Ready to use";
+  const hint = empty ? `Add ${isCommand(prompt) ? "command" : "prompt"} text in Edit` : missing.length ? `${countLabel(missing.length, "input")} to fill` : "Ready to use";
   els.missingInputs.innerHTML = `${icon(empty || missing.length ? "circle-dashed" : "check-circle-2")}<span>${hint}</span>`;
   els.missingInputs.classList.toggle("needs-input", empty || Boolean(missing.length));
   els.copyPromptBtn.disabled = empty || Boolean(missing.length);
@@ -593,7 +599,7 @@ function refreshUsePreview() {
   els.renderedPrompt.textContent = text;
   els.commandPreview.textContent = heredocCommand(state.runTool);
   els.previewStats.hidden = isCommand(selectedPrompt());
-  els.previewStats.textContent = `${text.trim().split(/\s+/).filter(Boolean).length} words`;
+  els.previewStats.textContent = wordCountLabel(text);
   hydrateIcons();
 }
 function readyToUse() {
@@ -965,7 +971,7 @@ function updateLauncherPreview() {
   $("#launcherPreview").classList.toggle("terminal-text", isCommand(prompt));
   $("#launcherPreview").textContent = launcherText(prompt);
   const missing = itemVariables(prompt).filter(key => !state.launcherValues[key]?.trim());
-  $("#launcherMissing").textContent = missing.length ? `${missing.length} input${missing.length === 1 ? "" : "s"} to fill` : "Ready to copy";
+  $("#launcherMissing").textContent = missing.length ? `${countLabel(missing.length, "input")} to fill` : "Ready to copy";
   $("#launcherCopyBtn").disabled = Boolean(missing.length) || !prompt.content.trim() || state.launcherBusy;
   $("#launcherInsertBtn").disabled = $("#launcherCopyBtn").disabled;
   if (!prompt.content.trim()) $("#launcherMissing").textContent = "Open this item in the library to add text.";
@@ -1455,7 +1461,7 @@ function renderList() {
   els.searchInput.setAttribute("aria-label", els.searchInput.placeholder);
   els.listContext.hidden = state.mode === "foundry" || state.view === "recent" || state.view === "trash";
   const total = state.prompts.filter(p => !p.deletedAt).length;
-  els.libraryTotal.textContent = `${total} ${total === 1 ? "item" : "items"} in your library`;
+  els.libraryTotal.textContent = `${countLabel(total, "item")} in your library`;
   els.foundryToggleBtn.classList.toggle("active", state.mode === "foundry");
 
   if (state.mode === "foundry") {
@@ -1556,7 +1562,7 @@ function renderVariables(prompt) {
 }
 
 function renderPromptBrief(prompt) {
-  els.promptBrief.textContent = `${prompt.content.trim().split(/\s+/).filter(Boolean).length} words · ${itemVariables(prompt).length} inputs`;
+  els.promptBrief.textContent = `${wordCountLabel(prompt.content)} · ${countLabel(itemVariables(prompt).length, "input")}`;
 }
 
 function tagSuggestionPool(prompt) {
@@ -2264,7 +2270,7 @@ async function importStore(file) {
   state.editing = false;
   resetFilters();
   scheduleSave();
-  showToast(`Added ${additions.length} prompts`);
+  showToast(`Added ${countLabel(additions.length, "prompt")}`);
 }
 
 function builderValue(element) {
@@ -2579,7 +2585,7 @@ els.emptyNewBtn.addEventListener("click", createPrompt);
 els.settingsBtn.addEventListener("click", () => {
   $("#quitDesktop").hidden = !state.meta.canQuit;
   void preferences.refresh();
-  els.settingsLibraryCount.textContent = `${state.prompts.length} items, including Trash. Set up encrypted folder backups here.`;
+  els.settingsLibraryCount.textContent = `${countLabel(state.prompts.length, "item")}, including Trash. Set up encrypted folder backups here.`;
   els.settingsTools.textContent = [state.meta.tools?.codexExec ? "Codex available" : "Codex not found", state.meta.tools?.claudePrint ? "Claude available" : "Claude not found"].join(" / ");
   els.settingsDialog.showModal();
 });
