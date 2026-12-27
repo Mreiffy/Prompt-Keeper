@@ -18,6 +18,22 @@ The desktop opens automatically. To use a different browser profile or the chat 
 
 Choose **Workspace settings → Appearance** for Day, Dark, or System. System follows your device as its appearance changes. Each browser profile and the Mac app remember their own choice.
 
+## Connect an iPhone
+
+Use the iPhone view in Safari while your computer is awake. You can use a different Wi-Fi network or cellular data. Access starts off, requires your approval on the computer, and ends after 24 hours.
+
+1. Install [Tailscale](https://tailscale.com/download) on your computer and iPhone. Sign in to the **same personal account** on both and turn it on. The computer needs the Tailscale CLI, MagicDNS and [HTTPS certificates](https://tailscale.com/kb/1153/enabling-https). Check with your network administrator if Serve is restricted. HTTPS certificates list the computer’s Tailscale DNS name in public certificate logs. Prompt text is never part of the certificate.
+2. In Prompt Keeper on the computer, open **Workspace settings → iPhone access → Connect iPhone**. Choose individual prompts or explicitly choose **All regular prompts**, which includes future prompts. The current regular prompt is preselected. Leave editing off for view and copy access.
+3. Choose **Start pairing** and scan the QR with the iPhone Camera. To enter a code manually, choose **Enter a code instead**, open the address in Safari and enter the eight digits. Keep the QR and digits private. They work once and expire after five minutes or five incorrect attempts.
+4. Search names, collections and previews, filter by favorite or color, fill inputs, and copy or share the finished text. Copying on the phone leaves desktop use counters unchanged. **Allow creating and editing prompts** also lets this phone save names, text, colors and favorites. New items go in General and follow the desktop’s agent access settings. If both devices edit a prompt, review the desktop version or save a separate copy.
+5. For a Home Screen icon, tap **Share → Add to Home Screen** in Safari. iOS may give that shortcut separate storage. If it asks for a code, choose **Replace phone** on the computer and enter the new code in the shortcut. This disconnects the earlier browser.
+
+**Manage access** with the phone icon on the computer. Use **Save access** to change the selection or permissions, **Replace phone** to revoke the old key and pair again, or **Turn off** to end the connection. On the iPhone, open settings and choose **Disconnect iPhone**. If the computer is unreachable, **Forget this computer** clears the local key. Also turn off access on the computer. Closing a tab or minimizing a window does not end the connection.
+
+Only one phone browser profile can be paired. Its non-exportable signing key stays in that profile. The computer keeps the pairing in memory. Private prompts, terminal commands, Trash, notes, tags, revision history, backups, tools, bank management and agent settings stay outside the phone API. The phone does not keep an offline library. Revoking access blocks future requests but cannot recall text already seen, copied or shared.
+
+**If pairing stalls**, make sure the computer is awake, Tailscale is connected on both devices and the desktop app is running. Choose **Check again** or **New code**. The phone connection uses a temporary [Tailscale Serve](https://tailscale.com/kb/1312/serve) HTTPS route on port 8443 or 9443, restricted to the same account and a paired browser. Existing rules are left in place. There is no need for Funnel, router port forwarding, or a public app URL. Quitting the Mac app normally, choosing Quit in the Windows app, or stopping the source server closes the phone connection.
+
 ## Shared banks
 
 Open **Shared banks → Get connection code**. Sign in with ChatGPT in your browser, choose the name your teammates will see, and paste the ten-minute connection code back into the app. Use the same account to reconnect on another computer.
@@ -139,5 +155,7 @@ Before building downloads, check the version in `package.json`, the lockfile, th
 `npm test` runs isolated server/security/storage/backup regressions using only Node. For browser QA, run `npm ci`, `npx playwright install chromium`, then `npm run test:browser`. Dev-only dependencies are pinned in the lockfile; the app itself still starts with plain Node. Node 22 may print an experimental SQLite API warning; its SQLite module is unflagged starting with [Node 22.13](https://nodejs.org/en/blog/release/v22.13.0).
 
 Tests use disposable stores and fake CLI executables. They never run paid models or modify the installed prompt library. Browser tests cover reload persistence, actual browser clipboard copying, import/export, history, builder/refinement, Trash, save failures, conflicting windows, responsive layouts, and automated accessibility checks. Screenshots default to `/tmp/prompt-keeper-qa`.
+
+Phone tests substitute a local test proxy for Tailscale. They exercise the packaged files, identity and origin checks, pairing, expiry, revocation and concurrent edits against real temporary SQLite libraries. For a live device check use the staging setup above, pair with a sample prompt, verify read-only access, then enable editing, save a change, and turn access off. Verify that the iPhone can no longer fetch a prompt. The desktop generates QR codes locally via [uqr 0.1.3](vendor/uqr-LICENSE).
 
 For a bundled existing test runtime, `PROMPT_KEEPER_PLAYWRIGHT_MODULE` may point to a Playwright ESM entry and `PROMPT_KEEPER_AXE_PATH` to `axe.min.js`. `PROMPT_KEEPER_QA_DIR` sets the screenshot directory.
