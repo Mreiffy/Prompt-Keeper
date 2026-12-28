@@ -42,6 +42,7 @@ This should feel like a native Mac split-view workbench for people who treat pro
 - On narrow screens, open the library first with horizontal view navigation. Selecting a prompt opens a dedicated workspace with a back action. Collection, color and tag filters expand on demand.
 - Keep the compact title on its own line, use 16px text fields to avoid iPhone focus zoom, and give frequent touch actions a 44px target. At the narrowest widths the plus button keeps its accessible name.
 - The paired iPhone view has one reading column. Keep the name, preview, collection and named color together. Pin Copy within thumb reach in portrait. Use the native share sheet when available. Put pairing in Workspace settings and show its toolbar shortcut only while access is active.
+- Guide iPhone setup where access is granted. Show one desktop step at a time and distinguish computer readiness from a paired phone. In Safari, explain the Home Screen before saving. Let people skip the guide and reopen it from settings. Show saved status only after the encrypted copy is written.
 - Keep offline use in the same library. Show the save time and Reconnect above the list and reader. Keep Lock within reach. Offer the offline controls in settings only after explicit desktop approval. State the fixed expiry and limits of remote removal before someone grants access.
 - **Radius:** 4-8px. Use separators and unframed sections instead of nested cards.
 
