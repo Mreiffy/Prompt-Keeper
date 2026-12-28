@@ -7,6 +7,7 @@ phone-network.mjs
 phone-settings.js
 phone.html
 phone.js
+encryption.js
 phone.css
 phone.webmanifest
 phone-icon.png

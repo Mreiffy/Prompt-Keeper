@@ -49,7 +49,7 @@ const SECURITY_HEADERS = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
   "Cache-Control": "no-store",
 };
-const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/preferences.js", "/phone-settings.js", "/vendor/uqr-0.1.3.js", "/prompt-colors.js", "/browser-access.js", "/appearance.js", "/template.js", "/vault.js", "/shared.js", "/vault-crypto.js", "/vault-format.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
+const PUBLIC_FILES = new Set(["/index.html", "/app.js", "/preferences.js", "/phone-settings.js", "/vendor/uqr-0.1.3.js", "/prompt-colors.js", "/browser-access.js", "/appearance.js", "/template.js", "/vault.js", "/shared.js", "/vault-crypto.js", "/encryption.js", "/vault-format.js", "/styles.css", "/icon.svg", "/vendor/lucide.min.js", "/vendor/diff-9.0.0.min.js", "/data/suggestions.json"]);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
