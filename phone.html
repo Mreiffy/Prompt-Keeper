@@ -27,7 +27,7 @@
     </form>
     <button id="reconnect" type="button" class="btn primary" hidden>Try again</button>
     <button id="forget" type="button" class="danger" hidden>Forget this computer</button>
-    <p id="pairHelp" hidden>On your computer, open Workspace settings → iPhone access. Choose Start pairing, then Enter a code instead.</p>
+    <p id="pairHelp" hidden>Keep Tailscale on. On your computer, open Workspace settings → Connect iPhone. Follow the steps, then choose Enter a code instead. Already paired in Safari? Choose Manage iPhone → Replace phone for a new code.</p>
     <noscript>Turn on JavaScript in Safari to connect.</noscript>
   </main>
   <main id="locked" hidden>
@@ -115,26 +115,58 @@
   </div>
   <dialog id="preferences" aria-labelledby="prefTitle">
     <div class="heading"><h2 id="prefTitle" tabindex="-1" autofocus>iPhone settings</h2><button id="done">Done</button></div>
-    <label class="heading" for="appearanceMode">Appearance
-      <select id="appearanceMode" class="settings-select">
-        <option value="system">System</option><option value="day">Day</option><option value="dark">Dark</option>
-      </select>
-    </label>
-    <section>
-      <div class="heading"><h3>Offline copy</h3><button id="lockInSettings" hidden><i data-lucide="lock"></i>Lock</button></div>
-      <p id="offlineHint"></p>
-      <div class="buttons">
-        <button type="button" id="saveOffline" hidden><i data-lucide="download"></i>Save offline</button>
-        <button type="button" id="updateOffline" hidden>Update copy</button>
-        <button type="button" class="danger" id="removeOffline" hidden>Remove copy</button>
+    <div id="setupPanel" hidden>
+      <div id="home">
+        <h3>Add to Home Screen</h3>
+        <p id="homeHint"></p>
+        <ol>
+          <li>In Safari, tap <strong>Share</strong> <i data-lucide="share" aria-hidden="true"></i>, then <strong>Add to Home Screen</strong>.</li>
+          <li>Turn on <strong>Open as Web App</strong> if shown. Tap <strong>Add</strong> and open the new icon.</li>
+          <li>If asked for a code, open iPhone access on your computer. Choose <strong>Replace phone → Enter a code instead</strong>. This replaces the Safari connection.</li>
+        </ol>
+        <button class="btn primary" id="continueSafari">Continue in Safari</button>
       </div>
-      <p id="offlineStatus" role="status"></p>
-    </section>
-    <section><h3>Live connection</h3><p id="connection"></p>
-      <p>Keep Tailscale on and your computer awake to edit or update prompts.</p>
-    </section>
-    <section id="home"><h3>Add to Home Screen</h3><p>In Safari, tap Share → Add to Home Screen. Open the icon before saving offline. If asked for a code, choose Replace phone on your computer.</p></section>
-    <button id="disconnect" class="danger">Disconnect iPhone</button>
+      <div id="guideOffline" hidden>
+        <h3 id="guideTitle"></h3>
+        <p id="guideChange" role="status"></p>
+        <p id="guideHint" role="status"></p>
+        <p id="guideNote"></p>
+        <div id="guideTest" hidden>
+          <h3>Try it offline</h3>
+          <ol>
+            <li>Turn on Airplane Mode and turn off Wi‑Fi.</li>
+            <li>Reopen the same icon or Safari address. Unlock and try copying a prompt.</li>
+            <li>Restore your connection. Reconnect to edit or update the copy.</li>
+          </ol>
+          <button id="guideLock" class="btn primary"><i data-lucide="lock"></i>Lock now</button>
+        </div>
+        <button class="btn primary" id="guideSave" hidden><i data-lucide="download"></i>Save offline</button>
+        <button class="btn" id="guideCheck" hidden>Check again</button>
+        <button id="guideBack"><i data-lucide="chevron-left"></i>Home Screen tips</button>
+      </div>
+    </div>
+    <div id="settingsPanel">
+      <button id="setupGuide" type="button"><i data-lucide="smartphone"></i>Setup guide<i data-lucide="chevron-right"></i></button>
+      <label class="heading" for="appearanceMode">Appearance
+        <select id="appearanceMode" class="settings-select">
+          <option value="system">System</option><option value="day">Day</option><option value="dark">Dark</option>
+        </select>
+      </label>
+      <section>
+        <div class="heading"><h3>Offline copy</h3><button id="lockInSettings" hidden><i data-lucide="lock"></i>Lock</button></div>
+        <p id="offlineHint"></p>
+        <div class="buttons">
+          <button type="button" id="saveOffline" hidden><i data-lucide="download"></i>Save offline</button>
+          <button type="button" id="updateOffline" hidden>Update copy</button>
+          <button type="button" class="danger" id="removeOffline" hidden>Remove copy</button>
+        </div>
+        <p id="offlineStatus" role="status"></p>
+      </section>
+      <section><h3>Live connection</h3><p id="connection"></p>
+        <p>Keep Tailscale on and your computer awake to edit or update prompts.</p>
+      </section>
+      <button id="disconnect" class="danger">Disconnect iPhone</button>
+    </div>
   </dialog>
   <dialog id="protection" aria-labelledby="protectTitle">
     <div class="heading"><h2 id="protectTitle" tabindex="-1" autofocus>Save offline</h2><button id="cancelProtect">Cancel</button></div>

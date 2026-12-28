@@ -31,6 +31,8 @@ const paired = async (page, app, settings = {}) => {
   const code = await app.control({ action: "start", mode: "regular", edit: true, ...settings });
   await page.goto(origin + "/#pair=" + code.secret);
   await page.waitForSelector("#list");
+  await page.waitForSelector("#setupPanel");
+  await page.tap("#done");
   assert.equal(page.url(), origin + "/");
   return code;
 };
@@ -42,6 +44,91 @@ async function desktopEdit(app, id, content) {
   assert.equal(res.status, 200);
 }
 
+test("setup checks explain how to recover without starting access or losing prompt choices", async t => {
+  const { app, browser } = await open(t);
+  const desktop = await browser.newPage({ viewport: { width: 320, height: 568 } });
+  desktop.setDefaultTimeout(8000);
+  let problem = "missing", failStart = true;
+  const actions = [], visits = [];
+  desktop.on("request", req => { if (req.url().startsWith("https://")) visits.push(req.url()); });
+  await desktop.route("**/api/phone", async route => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      const { action } = req.postDataJSON();
+      actions.push(action);
+      if (action === "check" && problem) return route.fulfill({ json: { state: "off", problem } });
+      if (action === "start" && failStart) return route.fulfill({ json: { problem: "unavailable" } });
+    }
+    return route.continue();
+  });
+  await desktop.goto(await app.browserUrl());
+  await desktop.waitForSelector(".prompt-card");
+  await desktop.click("#settingsBtn");
+  await desktop.click("#phoneSettings");
+  await desktop.waitForSelector("#phoneRetry:enabled");
+  assert.match(await desktop.innerText("#phoneCheck"), /Install/);
+  assert.ok(await desktop.isHidden("#phoneNext"));
+  await desktop.click("#phoneLater");
+  assert.equal((await app.control()).state, "off");
+  await desktop.click("#phoneSettings");
+  await desktop.waitForSelector("#phoneRetry:enabled");
+  for (const [reason, message] of [["offline", /turn it on/], ["account", /personal/],
+    ["busy", /8443/], ["https", /MagicDNS/]]) {
+    problem = reason;
+    await desktop.click("#phoneRetry");
+    await desktop.waitForSelector("#phoneRetry:enabled");
+    assert.match(await desktop.innerText("#phoneCheck"), message);
+    assert.ok(await desktop.isHidden("#phoneForm"));
+  }
+  assert.match(await desktop.getAttribute("#phoneHelp", "href"), /^https:\/\/tailscale\.com\//);
+  assert.equal(await desktop.getAttribute("#phoneHelp", "rel"), "noopener noreferrer");
+  problem = null;
+  await desktop.click("#phoneRetry");
+  await desktop.click("#phoneNext");
+  assert.equal(await desktop.evaluate(() => document.activeElement.id), "phoneHeading");
+  await desktop.uncheck("#phoneItems input:checked");
+  assert.ok(await desktop.isDisabled("#phoneStart"));
+  assert.match(await desktop.innerText("#phoneCount"), /at least one/);
+  await desktop.check("#phoneItems input[value=two]");
+  await desktop.check("#phoneOffline");
+  await desktop.selectOption("#phoneDays", "7");
+  await desktop.fill("#phoneFilter", "two");
+  await desktop.click("#phoneBack");
+  await desktop.click("#phoneNext");
+  assert.equal(await desktop.inputValue("#phoneFilter"), "two");
+  assert.ok(actions.every(action => action === "check"));
+  assert.deepEqual(visits, []);
+  await desktop.click("#phoneStart");
+  await desktop.waitForSelector("#phoneRetry:enabled");
+  assert.match(await desktop.innerText("#phoneCheck"), /Serve/);
+  assert.equal((await app.control()).state, "off");
+  failStart = false;
+  await desktop.click("#phoneRetry");
+  await desktop.click("#phoneNext");
+  await desktop.fill("#phoneFilter", "");
+  assert.ok(await desktop.isChecked("#phoneItems input[value=two]"));
+  assert.ok(await desktop.isChecked("#phoneOffline"));
+  assert.equal(await desktop.inputValue("#phoneDays"), "7");
+  await desktop.click("#phoneStart");
+  await desktop.waitForSelector("#phoneQR");
+  await fits(desktop);
+  assert.equal((await app.control()).edit, false);
+  await desktop.keyboard.press("Escape");
+  await desktop.waitForSelector("#phoneQR", { state: "hidden" });
+  await desktop.click("#phoneSettings");
+  await desktop.waitForSelector("#phonePair");
+  assert.equal(await desktop.textContent("#phonePIN"), "");
+  assert.equal(await desktop.getAttribute("#phoneQR", "src"), null);
+  await desktop.click("#phoneReplace");
+  await desktop.waitForSelector("#phoneQR");
+  await desktop.click("#phoneStop");
+  await desktop.waitForSelector("#phoneNext:enabled");
+  assert.equal((await app.control()).state, "off");
+  await desktop.click("#phoneNext");
+  assert.equal(await desktop.inputValue("#phoneDays"), "1");
+  assert.ok(!await desktop.isChecked("#phoneOffline"));
+});
+
 test("desktop pairing defaults to one read-only prompt, accepts a manual code and can revoke access", async t => {
   const { app, browser, page } = await open(t, 320);
   const desktop = await browser.newPage({ viewport: { width: 1200, height: 780 } });
@@ -51,6 +138,12 @@ test("desktop pairing defaults to one read-only prompt, accepts a manual code an
   assert.ok(await desktop.isHidden("#phoneIndicator"));
   await desktop.click("#settingsBtn");
   await desktop.click("#phoneSettings");
+  await desktop.waitForSelector("#phoneNext:enabled");
+  assert.equal(await desktop.innerText("#phoneSteps [aria-current]"), "1. Connect");
+  assert.ok(await desktop.isHidden("#phoneForm"));
+  assert.equal((await app.control()).state, "off");
+  await desktop.click("#phoneNext");
+  assert.equal(await desktop.innerText("#phoneSteps [aria-current]"), "2. Prompts");
   await desktop.waitForSelector("#phoneStart:enabled");
   assert.equal(await desktop.locator("#phoneItems input").count(), 2);
   assert.equal(await desktop.locator("#phoneItems input:checked").count(), 1);
@@ -66,6 +159,7 @@ test("desktop pairing defaults to one read-only prompt, accepts a manual code an
   assert.equal(await desktop.textContent("#phoneCount"), "1 selected");
   await desktop.click("#phoneStart");
   await desktop.waitForSelector("#phoneQR");
+  assert.equal(await desktop.innerText("#phoneSteps [aria-current]"), "3. Pair");
   await desktop.click("#phoneManual summary");
   const pin = await desktop.innerText("#phonePIN");
   assert.match(pin, /^\d{4} \d{4}$/);
@@ -76,6 +170,12 @@ test("desktop pairing defaults to one read-only prompt, accepts a manual code an
   await page.fill("#pin", pin);
   await page.tap("#pair button");
   await page.waitForSelector(".entry");
+  await page.waitForSelector("#home");
+  assert.equal(await page.innerText("#done"), "Skip");
+  await page.tap("#continueSafari");
+  assert.match(await page.innerText("#guideHint"), /Manage iPhone/);
+  assert.ok(await page.isHidden("#guideSave"));
+  await page.tap("#done");
   assert.equal(await page.locator(".entry").count(), 1);
   assert.equal(await page.innerText("#accessLabel"), "View only");
   assert.ok(await page.isHidden("#new"));
@@ -83,12 +183,16 @@ test("desktop pairing defaults to one read-only prompt, accepts a manual code an
   await page.waitForSelector("#reader");
   assert.ok(await page.isHidden("#edit"));
   await desktop.waitForSelector("#phoneActive");
+  assert.ok(await desktop.isHidden("#phoneSteps"));
   assert.equal((await app.control()).days, 7);
   assert.ok(await desktop.isHidden("#phoneDays"));
   assert.ok(await desktop.isVisible("#phoneIndicator"));
   assert.equal(await desktop.textContent("#phonePIN"), "");
   assert.equal(await desktop.getAttribute("#phoneQR", "src"), null);
   assert.equal((await app.control()).offline, false);
+  assert.ok(await desktop.isVisible("#phoneDone"));
+  assert.ok(await desktop.isHidden("#phoneForm"));
+  await desktop.click("#phoneManage");
   await desktop.check("#phoneOffline");
   assert.ok(await desktop.isVisible("#phoneOfflineHint"));
   assert.match(await desktop.innerText("#phoneOfflineHint"), /even if you turn access off/);
@@ -114,6 +218,7 @@ test("iPhone keeps its appearance and key, filters by color and verifies the lat
   await page.tap("#done");
   await page.reload();
   await page.waitForSelector(".entry");
+  assert.ok(await page.isHidden("#preferences"));
   assert.equal(await page.getAttribute("html", "data-theme"), "dark");
   assert.match(await page.innerText("#release"), /^Version \d+\.\d+\.\d+$/);
   assert.equal(await page.locator(".entry").count(), 2);

@@ -279,21 +279,44 @@
   </dialog>
   <dialog id="phoneDialog" aria-labelledby="phoneHeading">
     <div class="dialog-heading">
-      <h2 id="phoneHeading">iPhone access</h2>
+      <h2 id="phoneHeading" tabindex="-1" autofocus>Set up iPhone</h2>
       <button id="phoneClose" class="icon-btn" type="button" aria-label="Close iPhone access"><i data-lucide="x"></i></button>
     </div>
+    <ol id="phoneSteps" role="list" aria-label="iPhone setup">
+      <li id="phoneStep1" aria-current="step">1. Connect</li>
+      <li id="phoneStep2">2. Prompts</li>
+      <li id="phoneStep3">3. Pair</li>
+    </ol>
     <div id="phoneIntro">
-      <p>Sign in to Tailscale with the same account on both devices. Keep this computer awake to pair or edit. You can also save prompts for offline use.</p>
-      <div class="phone-network">
-        <i data-lucide="shield-check" aria-hidden="true"></i>
-        <span id="phoneCheck" role="status"></span>
-        <button id="phoneRetry" class="mini-btn" type="button" hidden>Check again</button>
+      <p>Tailscale connects your devices privately. It’s free for personal use. Keep this computer awake during setup.</p>
+      <div class="phone-device">
+        <i data-lucide="laptop" aria-hidden="true"></i>
+        <div><h3>On this computer</h3>
+          <p><a href="https://tailscale.com/download" target="_blank" rel="noopener noreferrer">Install Tailscale</a>, sign in with a personal account and turn it on.</p>
+        </div>
       </div>
-      <p class="muted phone-certificate">HTTPS certificate logs publicly list this computer’s Tailscale name. The certificate contains no prompt text.</p>
+      <div class="phone-device">
+        <i data-lucide="smartphone" aria-hidden="true"></i>
+        <div><h3>On your iPhone</h3>
+          <p>Get Tailscale from the App Store. Sign in with the same account, allow the VPN configuration and connect.</p>
+        </div>
+      </div>
+      <div class="phone-network">
+        <span id="phoneReady" hidden><i data-lucide="shield-check" aria-hidden="true"></i></span>
+        <div><span id="phoneCheck" role="status"></span>
+          <a id="phoneHelp" target="_blank" rel="noopener noreferrer" hidden></a>
+        </div>
+      </div>
+      <div class="phone-navigation">
+        <button id="phoneLater" class="btn" type="button">Not now</button>
+        <button id="phoneRetry" class="btn primary" type="button" disabled>Check again</button>
+        <button id="phoneNext" class="btn primary" type="button" hidden>Choose prompts <i data-lucide="arrow-right" aria-hidden="true"></i></button>
+      </div>
     </div>
     <section id="phonePair" hidden>
       <img id="phoneQR" width="200" height="200" alt="Pairing QR code. You can also use the address and number below." hidden>
       <h3>Scan with your iPhone camera</h3>
+      <p id="phoneScan" hidden>Tap the link to open Prompt Keeper in Safari. Keep this code private.</p>
       <p id="phoneExpires"></p>
       <details id="phoneManual">
         <summary>Enter a code instead</summary>
@@ -301,12 +324,18 @@
         <div class="phone-address"><span id="phoneURL"></span><button type="button" class="icon-btn" id="phoneCopy" aria-label="Copy iPhone address"><i data-lucide="copy"></i></button></div>
         <strong id="phonePIN"></strong>
       </details>
+      <p id="phoneTrouble" class="muted">Can’t connect? Check that Tailscale is on with the same account on both devices, then try a new code.</p>
     </section>
     <section id="phoneActive" hidden>
-      <h3><i data-lucide="smartphone" aria-hidden="true"></i> iPhone paired</h3>
+      <h3><i data-lucide="circle-check" aria-hidden="true"></i> iPhone paired</h3>
       <p id="phoneUntil"></p>
+      <p id="phoneHandoff"></p>
+      <div class="phone-navigation" id="phoneFinish" hidden>
+        <button id="phoneManage" class="btn" type="button">Manage iPhone</button>
+        <button id="phoneDone" class="btn primary" type="button">Done</button>
+      </div>
     </section>
-    <form id="phoneForm">
+    <form id="phoneForm" hidden>
       <div class="phone-options">
         <label class="field"><span class="field-label">Available on iPhone</span>
           <select id="phoneMode" class="settings-select">
@@ -324,15 +353,20 @@
       <div id="phoneSelection">
         <input type="search" id="phoneFilter" autocomplete="off" placeholder="Find prompts" aria-label="Find prompts to share with iPhone">
         <div id="phoneItems" role="group" aria-label="Prompts available on iPhone"></div>
-        <p id="phoneCount" class="muted"></p>
+        <p id="phoneCount" class="muted" role="status"></p>
       </div>
       <label class="check-line"><input type="checkbox" id="phoneEdit">Allow creating and editing prompts</label>
       <div>
-        <label class="check-line"><input type="checkbox" id="phoneOffline" aria-describedby="phoneOfflineHint">Allow an encrypted offline copy</label>
-        <p class="muted" id="phoneOfflineHint" hidden>In iPhone settings, choose Save offline. A disconnected phone can use the copy until this pairing expires, even if you turn access off.</p>
+        <label class="check-line"><input type="checkbox" id="phoneOffline" aria-describedby="phoneOfflineHint phoneOfflineUse">Allow an encrypted offline copy</label>
+        <p class="muted" id="phoneOfflineUse">View and copy prompts while this computer is off.</p>
+        <p class="muted" id="phoneOfflineHint" hidden></p>
       </div>
       <p class="muted" id="phoneScopeHint">Private prompts, terminal commands, notes and history stay on this computer.</p>
-      <button id="phoneStart" class="btn primary" type="submit" disabled>Start pairing</button>
+      <p class="muted" id="phoneCertificate">Starting pairing lists this computer’s Tailscale name in public HTTPS certificate logs. The certificate contains no prompt text.</p>
+      <div class="phone-navigation">
+        <button id="phoneBack" class="btn" type="button"><i data-lucide="arrow-left" aria-hidden="true"></i>Back</button>
+        <button id="phoneStart" class="btn primary" type="submit" disabled>Start pairing</button>
+      </div>
     </form>
     <p id="phoneStatus" role="status"></p>
     <div id="phoneActions" hidden>

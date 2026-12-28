@@ -23,6 +23,9 @@ export function setupOffline({ download, refresh, failed, lockWorkspace, openCop
   const hideNew = passwordToggle($("showNew"), password, confirmPassword);
   const hideUnlock = passwordToggle($("showUnlock"), secret);
   const passkeys = passkeysAvailable().catch(() => false);
+  const standalone = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+  $("saveLocation").hidden = $("guideBack").hidden = standalone;
+  if (standalone) $("pairHelp").textContent = "Keep Tailscale on. On your computer, open Workspace settings → Manage iPhone. Choose Replace phone, then Enter a code instead. This replaces the Safari connection.";
   let record, unlocked, live, operation, expiryTimer, idleTimer, pendingDraft;
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("prompt-keeper-phone") : null;
 
@@ -85,6 +88,38 @@ export function setupOffline({ download, refresh, failed, lockWorkspace, openCop
     lock();
     return true;
   }
+  // The guide reads the same grant, capability checks and saved record as
+  // settings. No separate setup flag or remembered copy of the selection.
+  function preferences(view) {
+    const home = view === "home", guided = view !== "settings";
+    $("setupPanel").hidden = !guided;
+    $("settingsPanel").hidden = guided;
+    $("home").hidden = !home;
+    $("homeHint").textContent = unlocked
+      ? "Your saved copy can stay in Safari. The app icon may need its own pairing and offline copy."
+      : "Want an app icon? Add it before saving offline. Safari and the icon can store separate copies.";
+    $("guideOffline").hidden = home;
+    $("prefTitle").textContent = !guided ? "iPhone settings" : home && !unlocked ? "iPhone connected" : "Setup guide";
+    $("done").textContent = guided && !unlocked ? "Skip" : "Done";
+    $("offlineStatus").textContent = $("guideChange").textContent = "";
+    settings();
+    if (!$("preferences").open) $("preferences").showModal();
+    $("prefTitle").focus();
+    $("preferences").scrollTop = 0;
+  }
+  const welcome = () => preferences(standalone || unlocked ? "offline" : "home");
+  $("settings").onclick = () => preferences("settings");
+  $("setupGuide").onclick = welcome;
+  $("continueSafari").onclick = () => preferences("offline");
+  $("guideBack").onclick = () => preferences("home");
+  $("done").onclick = () => $("preferences").close();
+  $("guideCheck").onclick = async () => {
+    $("guideCheck").disabled = true;
+    $("guideHint").textContent = "Checking access…";
+    await refresh();
+    $("guideCheck").disabled = false;
+    if (live && $("preferences").open) settings();
+  };
   function settings() {
     const ready = !!unlocked;
     const allowed = !!live?.offlineGrant;
@@ -96,10 +131,27 @@ export function setupOffline({ download, refresh, failed, lockWorkspace, openCop
     $("offlineHint").textContent = ready
       ? count(unlocked.snapshot.prompts.length) + " · Saved " + when(record.savedAt) + ". Expires " + when(record.until) + "." +
         (live && unlocked.snapshot.revision !== live.revision ? " Update to include recent changes." : "")
-      : !allowed ? "On your computer, enable “Allow an encrypted offline copy” in iPhone access."
+      : !allowed ? "On your computer, choose Manage iPhone, turn on “Allow an encrypted offline copy” and choose Save access."
       : !available ? "Open this page in Safari with website storage enabled."
-      : !live.prompts.length ? "Select a prompt on your computer to save it here."
+      : !live.prompts.length ? "On your computer, choose Manage iPhone, select at least one prompt and choose Save access."
       : "Use " + count(live.prompts.length) + " without your computer. The copy is encrypted and expires " + when(live.until) + ".";
+    if ($("setupPanel").hidden || !$("home").hidden) return;
+    $("done").textContent = ready || !allowed ? "Done" : "Skip";
+    if (ready) {
+      $("guideTitle").textContent = live ? "Offline copy saved" : "You’re using your offline copy";
+      $("guideNote").textContent = live ? "To erase it, choose Remove copy in Prompt Keeper settings."
+        : "You can view, fill and copy prompts here. Reconnect for live changes. To erase this copy, choose Remove copy in settings.";
+    } else if (allowed) {
+      $("guideTitle").textContent = "Use prompts offline";
+      $("guideNote").textContent = "Offline access is view only. You’ll need a live connection to edit or update prompts.";
+    } else {
+      $("guideTitle").textContent = "Live access is ready";
+      $("guideNote").textContent = "Prefer to stay live? Tap Done. Keep Tailscale on and your computer awake.";
+    }
+    $("guideHint").textContent = $("offlineHint").textContent;
+    $("guideTest").hidden = !ready || !live;
+    $("guideSave").hidden = $("saveOffline").hidden || $("saveOffline").disabled;
+    $("guideCheck").hidden = ready || !$("guideSave").hidden || (allowed && !available);
   }
   async function discard() {
     const old = record;
@@ -117,7 +169,8 @@ export function setupOffline({ download, refresh, failed, lockWorkspace, openCop
       const wasOpen = $("protection").open;
       cancel();
       if (wasOpen) $("preferences").showModal();
-      $("offlineStatus").textContent = "Prompts or access changed. Check your selection and try again.";
+      const message = $("setupPanel").hidden ? $("offlineStatus") : $("guideChange");
+      message.textContent = "Prompts or access changed. Check your selection and try again.";
     }
     live = data;
     if (record && data) {
@@ -191,6 +244,7 @@ export function setupOffline({ download, refresh, failed, lockWorkspace, openCop
       touch();
       channel?.postMessage("saved");
       $("protection").close();
+      $("guideChange").textContent = "";
       $("offlineStatus").textContent = "Saved on this iPhone.";
       if (!$("preferences").open) $("preferences").showModal();
       settings();
@@ -212,11 +266,12 @@ export function setupOffline({ download, refresh, failed, lockWorkspace, openCop
       hideNew();
     }
   }
-  $("saveOffline").onclick = async () => {
+  $("guideSave").onclick = $("saveOffline").onclick = async () => {
     const passkey = await passkeys;
-    if (!live?.offlineGrant || !$("preferences").open) return;
+    if (!live?.offlineGrant || !live.prompts.length || unlocked || !$("preferences").open) return;
     $("copyScope").textContent = count(live.prompts.length) + " · View only offline until " + when(live.until) + ".";
     $("protectStatus").textContent = "";
+    $("guideChange").textContent = "";
     $("passkeyChoice").hidden = !passkey;
     $("protectForm").hidden = passkey;
     $("preferences").close();
@@ -237,7 +292,7 @@ export function setupOffline({ download, refresh, failed, lockWorkspace, openCop
   $("unlockForm").onsubmit = event => { event.preventDefault(); void unlock(); };
   $("unlockPasskey").onclick = unlock;
   $("eraseLocked").onclick = forget;
-  $("lockInSettings").onclick = $("lockNow").onclick = () => { lock(); channel?.postMessage("lock"); };
+  $("guideLock").onclick = $("lockInSettings").onclick = $("lockNow").onclick = () => { lock(); channel?.postMessage("lock"); };
   $("removeOffline").onclick = async () => {
     if (!confirm("Remove the encrypted copy from this iPhone? Your computer’s library stays unchanged.")) return;
     try { await discard(); $("offlineStatus").textContent = "Offline copy removed."; }
@@ -261,7 +316,7 @@ export function setupOffline({ download, refresh, failed, lockWorkspace, openCop
     }
   };
   return {
-    initialize, setLive, lock, check, cancel,
+    initialize, setLive, lock, check, cancel, welcome,
     get saved() { return !!record; },
     get snapshot() { return unlocked?.snapshot; },
     reset,

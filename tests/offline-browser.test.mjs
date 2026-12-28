@@ -16,7 +16,7 @@ const checkText = (page, id, text) => page.waitForFunction(([id, value]) =>
   document.getElementById(id).textContent.includes(value), [id, text]);
 const savedRecord = page => page.evaluate(async () => (await import("/phone-offline.js")).loadOffline());
 
-async function setup(t, { offline = true, width = 390, height = 720, fail, delayedCapabilities } = {}) {
+async function setup(t, { offline = true, width = 390, height = 720, fail, delayedCapabilities, guide, standalone, retry } = {}) {
   const app = await startPhoneServer({ tools: false, prompts });
   t.after(() => app.stop());
   const calls = [];
@@ -33,6 +33,7 @@ async function setup(t, { offline = true, width = 390, height = 720, fail, delay
   });
   t.after(async () => { await browser.close(); assert.deepEqual(errors, []); });
   const page = await ctx.newPage();
+  if (standalone) await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
   if (delayedCapabilities) await page.addInitScript(() => {
     PublicKeyCredential.getClientCapabilities = () => new Promise(resolve => {
       document.addEventListener("click", e => {
@@ -42,7 +43,14 @@ async function setup(t, { offline = true, width = 390, height = 720, fail, delay
   });
   const grant = await app.control({ action: "start", mode: "regular", days: 7, edit: true, offline });
   await page.goto(proxy.base + "/#pair=" + grant.secret);
+  if (retry) {
+    await page.waitForSelector("#reconnect");
+    assert.ok(await page.isHidden("#preferences"));
+    await page.tap("#reconnect");
+  }
   await page.waitForSelector(".entry");
+  await page.waitForSelector("#setupPanel");
+  if (!guide) await page.tap("#done");
   return { app, calls, ctx, page, proxy, grant };
 }
 
@@ -79,6 +87,109 @@ async function clear(page) {
   });
   assert.equal(empty, true);
 }
+
+test("the Safari guide can be skipped, reopened, canceled and completed with a real offline save", async t => {
+  const { app, page, calls, ctx, proxy } = await setup(t, { guide: true, width: 320, height: 568 });
+  assert.match(await page.innerText("#home"), /Add to Home Screen/);
+  assert.match(await page.innerText("#home"), /Replace phone/);
+  await page.tap("#done");
+  assert.ok(await page.isVisible(".entry"));
+  await page.reload();
+  await page.waitForSelector(".entry");
+  assert.ok(await page.isHidden("#preferences"));
+  await page.tap("#settings");
+  await page.tap("#setupGuide");
+  await page.tap("#continueSafari");
+  await page.tap("#guideBack");
+  assert.ok(await page.isVisible("#home"));
+  await page.tap("#continueSafari");
+  assert.match(await page.innerText("#guideHint"), /2 prompts.*expires/);
+  await page.tap("#guideSave");
+  await page.tap("#cancelProtect");
+  assert.ok(await page.isVisible("#guideSave"));
+  assert.ok(await page.isHidden("#guideTest"));
+  assert.equal(await savedRecord(page), undefined);
+  assert.ok(!calls.some(([url]) => ["/api/offline", "/phone-worker.js"].includes(url)));
+  await page.tap("#guideSave");
+  await page.waitForSelector("#protection");
+  if (await page.isVisible("#usePassword")) await page.tap("#usePassword");
+  await page.fill("#newSecret", password);
+  await page.fill("#confirmSecret", password);
+  await page.tap("#protectForm [type=submit]");
+  await page.waitForSelector("#guideTest");
+  assert.match(await page.innerText("#guideTitle"), /copy saved/);
+  assert.match(await page.innerText("#guideHint"), /2 prompts.*Saved.*Expires/);
+  assert.equal((await savedRecord(page)).until, (await app.control()).until);
+  assert.equal(await page.evaluate(() => document.querySelector("#preferences").scrollWidth <=
+    document.querySelector("#preferences").clientWidth), true);
+  await page.tap("#guideLock");
+  await page.waitForSelector("#locked");
+  assert.equal(await page.textContent("#guideHint"), "");
+  await page.close();
+  await app.control({ action: "stop" });
+  proxy.close();
+  const cold = await ctx.newPage();
+  await cold.goto(proxy.base);
+  await unlock(cold);
+  assert.ok(await cold.isHidden("#preferences"));
+  await cold.tap("#settings");
+  await cold.tap("#setupGuide");
+  assert.match(await cold.innerText("#guideTitle"), /using your offline copy/);
+  assert.ok(await cold.isHidden("#guideSave"));
+  assert.ok(await cold.isHidden("#guideTest"));
+});
+
+test("Home Screen setup follows desktop consent, empty selections and revocation during protection", async t => {
+  const { app, page, calls } = await setup(t, { guide: true, standalone: true, offline: false });
+  const update = async (offline, ids) => {
+    await app.control({ action: "update", mode: "selected", ids, edit: true, offline,
+      session: (await app.control()).session });
+  };
+  assert.ok(await page.isHidden("#home"));
+  assert.ok(await page.isHidden("#guideBack"));
+  assert.ok(await page.isHidden("#guideSave"));
+  assert.match(await page.innerText("#guideHint"), /Save access/);
+  await update(true, []);
+  await page.tap("#guideCheck");
+  await checkText(page, "guideHint", "at least one");
+  assert.ok(await page.isHidden("#guideSave"));
+  await update(true, ["two"]);
+  await page.tap("#guideCheck");
+  await page.waitForSelector("#guideSave");
+  assert.match(await page.innerText("#guideHint"), /1 prompt /);
+  await page.tap("#guideSave");
+  await page.waitForSelector("#protection");
+  assert.ok(await page.isHidden("#saveLocation"));
+  if (await page.isVisible("#usePassword")) await page.tap("#usePassword");
+  await page.fill("#newSecret", password);
+  await update(false, ["two"]);
+  await renew(page);
+  await page.waitForSelector("#guideCheck");
+  assert.match(await page.innerText("#guideChange"), /access changed/);
+  assert.ok(await page.isHidden("#guideSave"));
+  assert.ok(await page.isHidden("#protection"));
+  assert.equal(await page.inputValue("#newSecret"), "");
+  assert.equal(await savedRecord(page), undefined);
+  assert.ok(!calls.some(([url]) => ["/api/offline", "/phone-worker.js"].includes(url)));
+  await page.tap("#done");
+  assert.ok(await page.isVisible(".entry"));
+});
+
+test("only a successful library load after enrollment opens the guide, including a retry", async t => {
+  let first = true;
+  const { page } = await setup(t, {
+    guide: true, retry: true,
+    fail: url => {
+      if (url !== "/api/library" || !first) return false;
+      first = false;
+      return true;
+    },
+  });
+  await page.tap("#done");
+  await renew(page);
+  await page.waitForSelector(".entry");
+  assert.ok(await page.isHidden("#preferences"));
+});
 
 test("a cold launch without the server unlocks only the encrypted prompts, supports templates and wipes on forget", async t => {
   const { page, calls, app, ctx, proxy, grant } = await setup(t, { width: 320 });
@@ -221,22 +332,21 @@ test("a saved copy can be refreshed, locks in the background, reconnects and res
   await clear(page);
 });
 
-test("a user-verified passkey can unlock a local copy with the computer offline", async t => {
-  const { ctx, page } = await setup(t);
+test("a user-verified passkey from the setup guide can unlock a local copy with the computer offline", async t => {
+  const { ctx, page } = await setup(t, { guide: true, standalone: true });
   const cdp = await ctx.newCDPSession(page);
   await cdp.send("WebAuthn.enable");
   const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
     protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal",
     hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true, hasHmacSecret: true,
   } });
-  await page.tap("#settings");
-  await page.tap("#saveOffline");
+  await page.tap("#guideSave");
   await page.tap("#savePasskey");
-  await page.waitForSelector("#removeOffline");
+  await page.waitForSelector("#guideTest");
   const stored = await savedRecord(page);
   assert.equal(stored.method, "passkey");
   assert.ok(stored.binding.wrappedKey.ciphertext);
-  await page.tap("#lockInSettings");
+  await page.tap("#guideLock");
   await ctx.setOffline(true);
   await page.tap("#unlockPasskey");
   await page.waitForSelector("#offlineBar");

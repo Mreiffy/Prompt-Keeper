@@ -89,6 +89,18 @@ footer svg { width: 15px; color: var(--green); }
 #preferences p { margin-top: 8px; }
 #done, #disconnect { min-width: 44px; }
 #disconnect { width: 100%; margin-top: 12px; }
+#setupGuide { width: 100%; min-height: 52px; border-bottom: 1px solid var(--line); }
+#setupGuide svg:last-child { margin-left: auto; }
+#setupPanel { padding-top: 12px; }
+#setupPanel h3 { font-size: 18px; letter-spacing: -.01em; }
+#setupPanel ol { padding-left: 24px; margin: 18px 0; font-size: 15px; line-height: 1.5; }
+#setupPanel li { padding-left: 4px; margin-top: 12px; text-wrap: pretty; }
+#setupPanel li::marker { color: var(--blue); font-weight: 600; }
+#setupPanel strong { font-weight: 600; }
+#setupPanel .btn { width: 100%; margin-top: 18px; }
+#setupPanel ol + .btn { margin-top: 0; }
+#guideTest { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 18px; }
+#guideBack { display: flex; margin: 6px auto -6px; font-size: 15px; }
 @media (max-width: 360px) {
   #brand { font-size: 15px; }
   #brand img { display: none; }

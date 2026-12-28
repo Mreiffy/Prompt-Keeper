@@ -11,7 +11,7 @@ history.replaceState(null, "", "/");
 let token, revision, prompts = [], current, values, usable = false, view = "list";
 let canEdit, agentVisible, dirty = false, saving = false, busy = false, requestId;
 let limit = 60, listTop = 0, epoch = 0, refreshInFlight;
-let offline = false, resumeTask, retryAfter = 0;
+let offline = false, resumeTask, retryAfter = 0, welcomePending = false;
 const entry = (tag, text, cls) => {
   const el = document.createElement(tag);
   el.textContent = text;
@@ -26,7 +26,6 @@ const actionIcon = name => {
   return icon;
 };
 window.lucide.createIcons();
-$("saveLocation").hidden = $("home").hidden = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
 $("share").hidden = !navigator.share;
 $("labelColor").add(new Option("No color", ""));
 for (const color of promptColors) $("labelColor").add(new Option(colorName(color), color));
@@ -64,6 +63,7 @@ function resetWorkspace() {
   resumeTask?.abort();
   resumeTask = null;
   offline = false;
+  welcomePending = false;
   $("preferences").close();
   $("workspace").hidden = true;
   $("offlineBar").hidden = true;
@@ -77,7 +77,7 @@ function resetWorkspace() {
   $("query").value = "";
   $("favorites").setAttribute("aria-pressed", "false");
   for (const id of ["results", "name", "text", "meta", "fields", "colors", "notice", "missing", "offlineStatus",
-    "savedTime", "connection", "offlineHint", "copyScope", "count"]) $(id).replaceChildren();
+    "savedTime", "connection", "offlineHint", "guideHint", "copyScope", "count"]) $(id).replaceChildren();
   $("filterLabel").querySelector("span").textContent = "All colors";
   $("count").removeAttribute("aria-label");
   $("conflict").hidden = true;
@@ -131,6 +131,7 @@ async function connect(code) {
   try {
     token = await connectProfile(code, AbortSignal.timeout(10_000));
     if (!token) return landing("Enter the code from Prompt Keeper on your computer.");
+    welcomePending = !!code;
     revision = null;
     await refresh();
   } catch (err) {
@@ -162,12 +163,6 @@ $("disconnect").onclick = async () => {
   catch (err) { return failed(err); }
   await endSession("Disconnected. Start a new pairing on your computer to connect again.");
 };
-$("settings").onclick = () => {
-  $("offlineStatus").textContent = "";
-  $("preferences").showModal();
-  $("preferences").scrollTop = 0;
-};
-$("done").onclick = () => $("preferences").close();
 
 function toolbar() {
   $("lockNow").hidden = !offline;
@@ -540,6 +535,10 @@ async function sync(initial) {
     $("locked").hidden = $("join").hidden = true;
     if (opening && view !== "compose") show(view);
     toolbar();
+    if (welcomePending) {
+      welcomePending = false;
+      copies.welcome();
+    }
     if (canEdit && copies.hasDraft && view === "list") {
       const draft = await copies.getDraft();
       if (draft && token && canEdit && (!draft.item || prompts.some(p => p.id === draft.item.id))) {
