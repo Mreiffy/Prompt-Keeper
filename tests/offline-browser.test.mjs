@@ -441,3 +441,26 @@ test("a delayed passkey check still offers passwords and keeps Save visible on s
   assert.equal(await page.inputValue("#newSecret"), "");
   assert.equal(await savedRecord(page), undefined);
 });
+
+test("a permission recheck during a pending refresh sees the newer desktop decision", { timeout: 20_000 }, async t => {
+  const { page, app } = await setup(t);
+  const stale = Promise.withResolvers(), resume = Promise.withResolvers();
+  await page.route("**/api/library", async route => {
+    const response = await route.fetch();
+    stale.resolve();
+    await resume.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await renew(page);
+  await stale.promise;
+  try {
+    await app.control({ action: "update", mode: "selected", ids: ["two"], edit: false,
+      offline: false, session: (await app.control()).session });
+    await renew(page);
+  } finally { resume.resolve(); }
+  await page.waitForSelector("#new", { state: "hidden", timeout: 5000 });
+  assert.equal(await page.locator(".entry").count(), 1);
+  assert.equal(await page.textContent(".entry strong"), prompts[1].title);
+  await page.tap("#settings");
+  assert.ok(await page.isHidden("#saveOffline"));
+});

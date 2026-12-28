@@ -561,11 +561,17 @@ async function sync(initial) {
 }
 function refresh() {
   if (!token || saving) return;
-  if (refreshInFlight?.ticket !== epoch) {
-    const active = refreshInFlight = { ticket: epoch };
-    active.promise = sync().finally(() => { if (refreshInFlight === active) refreshInFlight = null; });
+  const pending = refreshInFlight;
+  if (pending?.ticket === epoch) {
+    // A desktop permission change can land after the request was sent.
+    // Coalesce overlapping rechecks into one read after that response.
+    return pending.next ??= pending.promise.then(() => {
+      if (pending.ticket === epoch && !$("workspace").hidden) return refresh();
+    });
   }
-  return refreshInFlight.promise;
+  const active = refreshInFlight = { ticket: epoch };
+  active.promise = sync().finally(() => { if (refreshInFlight === active) refreshInFlight = null; });
+  return active.promise;
 }
 function hide() {
   document.body.classList.add("covered");
