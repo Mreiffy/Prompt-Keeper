@@ -130,6 +130,8 @@ footer svg { width: 15px; color: var(--green); }
 #unlockPasskey, #savePasskey, #usePassword { width: 100%; }
 #locked { width: min(100%, 360px); grid-template-columns: minmax(0, 1fr); }
 #locked h1 { font-size: clamp(23px, 6.7vw, 28px); }
+#lockHint { white-space: pre-line; }
+#preferences p, #protection p { text-wrap: pretty; }
 #unlockForm, #protectForm { margin-bottom: 0; grid-template-columns: minmax(0, 1fr); }
 .secret-field { position: relative; }
 .secret-field input:not([type=file]) { padding-right: 48px; }
@@ -138,4 +140,7 @@ footer svg { width: 15px; color: var(--green); }
 .secret-field button[aria-pressed="false"] svg:last-child { display: none; }
 @media (max-height: 670px) {
   #offlineBar { margin: -6px 0 12px; padding: 1px 10px; }
+  #protection p { margin-top: 6px; line-height: 1.4; }
+  #protectForm { margin-top: 14px; gap: 8px; }
+  #protectForm .btn { margin-top: 2px; }
 }

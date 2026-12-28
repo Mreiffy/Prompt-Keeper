@@ -16,14 +16,14 @@ const checkText = (page, id, text) => page.waitForFunction(([id, value]) =>
   document.getElementById(id).textContent.includes(value), [id, text]);
 const savedRecord = page => page.evaluate(async () => (await import("/phone-offline.js")).loadOffline());
 
-async function setup(t, { offline = true, width = 390, fail } = {}) {
+async function setup(t, { offline = true, width = 390, height = 720, fail, delayedCapabilities } = {}) {
   const app = await startPhoneServer({ tools: false, prompts });
   t.after(() => app.stop());
   const calls = [];
   const proxy = await phoneOrigin(app, { observe: (url, body) => calls.push([url, body]), fail });
   t.after(() => proxy.close());
   const browser = await chromium.launch();
-  const ctx = await browser.newContext({ viewport: { width, height: 720 }, isMobile: true, hasTouch: true,
+  const ctx = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true,
     permissions: ["clipboard-read", "clipboard-write"] });
   const errors = [];
   ctx.setDefaultTimeout(10000);
@@ -33,6 +33,13 @@ async function setup(t, { offline = true, width = 390, fail } = {}) {
   });
   t.after(async () => { await browser.close(); assert.deepEqual(errors, []); });
   const page = await ctx.newPage();
+  if (delayedCapabilities) await page.addInitScript(() => {
+    PublicKeyCredential.getClientCapabilities = () => new Promise(resolve => {
+      document.addEventListener("click", e => {
+        if (e.target.closest("#saveOffline")) setTimeout(() => resolve({ "extension:prf": true }), 150);
+      });
+    });
+  });
   const grant = await app.control({ action: "start", mode: "regular", days: 7, edit: true, offline });
   await page.goto(proxy.base + "/#pair=" + grant.secret);
   await page.waitForSelector(".entry");
@@ -42,6 +49,9 @@ async function setup(t, { offline = true, width = 390, fail } = {}) {
 async function protect(page) {
   await page.tap("#settings");
   await page.tap("#saveOffline");
+  // The feature check can resolve after the tap, especially on Windows.
+  // Wait for the dialog before choosing either credential flow.
+  await page.waitForSelector("#protection");
   if (await page.isVisible("#usePassword")) await page.tap("#usePassword");
   await page.fill("#newSecret", password);
   await page.fill("#confirmSecret", password);
@@ -418,4 +428,16 @@ test("sleeping computer responses use the saved copy and five minutes idle locks
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
   assert.equal(await page.inputValue("#unlockSecret"), "");
   assert.equal(await page.getAttribute("#unlockSecret", "type"), "password");
+});
+
+test("a delayed passkey check still offers passwords and keeps Save visible on short screens", async t => {
+  const { page } = await setup(t, { width: 382, height: 580, delayedCapabilities: true });
+  await protect(page);
+  await page.locator("#confirmSecret").blur();
+  const dialog = await page.locator("#protection").boundingBox();
+  const button = await page.locator("#protectForm [type=submit]").boundingBox();
+  assert.ok(button.y + button.height <= dialog.y + dialog.height);
+  await page.tap("#cancelProtect");
+  assert.equal(await page.inputValue("#newSecret"), "");
+  assert.equal(await savedRecord(page), undefined);
 });

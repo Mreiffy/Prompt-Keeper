@@ -63,7 +63,7 @@ export function setupOffline({ download, refresh, failed, lockWorkspace, openCop
     lockWorkspace();
     $("locked").hidden = false;
     $("join").hidden = $("workspace").hidden = true;
-    $("lockHint").textContent = "Encrypted on this iPhone · Expires " + when(record.until) + ".";
+    $("lockHint").textContent = "Encrypted on this iPhone\nExpires " + when(record.until) + ".";
     $("unlockStatus").textContent = message;
     $("unlockPasskey").hidden = record.method !== "passkey";
     $("unlockForm").hidden = record.method === "passkey";
@@ -215,12 +215,13 @@ export function setupOffline({ download, refresh, failed, lockWorkspace, openCop
   $("saveOffline").onclick = async () => {
     const passkey = await passkeys;
     if (!live?.offlineGrant || !$("preferences").open) return;
-    $("copyScope").textContent = "Encrypt " + count(live.prompts.length) + " on this iPhone until " + when(live.until) + ".";
+    $("copyScope").textContent = count(live.prompts.length) + " · View only offline until " + when(live.until) + ".";
     $("protectStatus").textContent = "";
     $("passkeyChoice").hidden = !passkey;
     $("protectForm").hidden = passkey;
     $("preferences").close();
     $("protection").showModal();
+    $("protection").scrollTop = 0;
   };
   $("usePassword").onclick = () => {
     $("passkeyChoice").hidden = true;
