@@ -6,7 +6,7 @@ body {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
-body.covered #workspace, body.covered dialog { visibility: hidden; }
+body.covered #workspace, body.covered #locked, body.covered dialog { visibility: hidden; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 button, label:has(select), select { touch-action: manipulation; }
 button { display: inline-flex; justify-content: center; align-items: center; gap: 7px; padding: 0; min-height: 44px; color: var(--blue); font-weight: 550; }
@@ -23,10 +23,10 @@ h1 { font-size: 28px; font-weight: 700; line-height: 1.2; letter-spacing: -.02em
 h2 { font-size: 19px; }
 h3 { font-size: 16px; }
 main { flex: 1; }
-#join { display: grid; justify-items: start; align-content: center; gap: 14px; max-width: 360px; margin: auto; min-height: 92svh; padding-block: max(26px, env(safe-area-inset-top)) max(26px, env(safe-area-inset-bottom)); }
-#join img { border-radius: 13px; margin-bottom: 8px; }
-#join p, #preferences p, #agentNote, #empty p { line-height: 1.5; font-size: 15px; color: var(--muted); }
-#join form { display: grid; gap: 10px; width: 100%; margin: 10px 0; }
+#join, #locked { display: grid; justify-items: start; align-content: center; gap: 14px; max-width: 360px; margin: auto; min-height: 92svh; padding-block: max(26px, env(safe-area-inset-top)) max(26px, env(safe-area-inset-bottom)); }
+#join img, #locked img { border-radius: 13px; margin-bottom: 8px; }
+#join p, #locked p, #protection p, #preferences p, #agentNote, #empty p { line-height: 1.5; font-size: 15px; color: var(--muted); }
+#join form, #unlockForm, #protectForm { display: grid; gap: 10px; width: 100%; margin: 10px 0; }
 #pin { text-align: center; font-size: 23px !important; font-variant-numeric: tabular-nums; letter-spacing: .15em; }
 #workspace { display: flex; flex-direction: column; max-width: 620px; margin: auto; min-height: 100dvh; }
 header, #brand, #tools, .heading, .buttons, .find, .filters, #meta, footer, footer span, #filterLabel { display: flex; gap: 10px; align-items: center; }
@@ -34,7 +34,7 @@ header, .heading, footer { justify-content: space-between; }
 header { position: sticky; top: 0; z-index: 2; background: var(--surface); min-height: 60px; border-bottom: 1px solid var(--line); padding-block: calc(8px + env(safe-area-inset-top)) 8px; margin-bottom: 22px; }
 #brand { font-size: 16px; font-weight: 650; gap: 8px; }
 #brand img { border-radius: 7px; }
-#settings, #share { width: 46px; color: var(--secondary); }
+#settings, #share, #lockNow { width: 46px; color: var(--secondary); }
 #tools .primary { min-height: 44px; font-size: 15px; padding: 0 14px; }
 #back { gap: 2px; margin-left: -6px; }
 #notice:not(:empty), #conflict { background: var(--blue-soft); color: var(--body-text); margin: 0 0 18px; border-radius: 10px; padding: 12px; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
@@ -69,7 +69,7 @@ header { position: sticky; top: 0; z-index: 2; background: var(--surface); min-h
 #variables, #fields, #editor, #fields label, #editor label:not(.check-line) { display: grid; gap: 8px; min-width: 0; }
 #variables { margin-top: 19px; padding: 9px 0 22px; border-block: 1px solid var(--line); }
 #fields, #editor { gap: 16px; }
-#fields label, #editor label, #pair label { font-size: 15px; font-weight: 550; }
+#fields label, #editor label, #pair label, #locked label, #protection label { font-size: 15px; font-weight: 550; }
 #text { white-space: pre-wrap; font-size: 18px; line-height: 1.6; margin: 22px 0 36px; color: var(--body-text); }
 #copyBar { position: sticky; bottom: 0; margin-top: auto; border-top: 1px solid var(--line); background: var(--surface); padding: 12px 0 max(12px, env(safe-area-inset-bottom)); }
 #copy { flex: 1; min-height: 50px; }
@@ -84,7 +84,7 @@ header { position: sticky; top: 0; z-index: 2; background: var(--surface); min-h
 footer { flex-wrap: wrap; font-size: 12px; color: var(--muted); padding: 14px 0 max(14px, env(safe-area-inset-bottom)); }
 footer span { gap: 5px; }
 footer svg { width: 15px; color: var(--green); }
-#preferences { width: min(420px, calc(100% - 28px)); max-height: 88dvh; padding: 12px 20px 18px; border-radius: 16px; }
+#preferences, #protection { width: min(420px, calc(100% - 28px)); max-height: 88dvh; padding: 12px 20px 18px; border-radius: 16px; }
 #preferences label, #preferences section { padding-block: 16px; border-bottom: 1px solid var(--line); }
 #preferences p { margin-top: 8px; }
 #done, #disconnect { min-width: 44px; }
@@ -108,4 +108,34 @@ footer svg { width: 15px; color: var(--green); }
 }
 @media (max-height: 440px) {
   header, #copyBar { position: static; }
+}
+
+#offlineBar { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: -12px 0 16px; padding: 5px 12px; background: var(--soft); border-radius: 11px; }
+#offlineBar strong, #savedTime { display: block; font-size: 14px; line-height: 1.4; }
+#savedTime { font-size: 13px; color: var(--muted); }
+#offlineBar button { font-size: 15px; }
+#preferences > .heading, #protection > .heading { background: var(--surface); position: sticky; top: -12px; z-index: 1; }
+#preferences section .buttons { justify-content: space-between; flex-wrap: wrap; }
+#preferences section:has(#lockInSettings:not([hidden])) { padding-top: 5px; }
+#preferences section:has(#lockInSettings:not([hidden])) .heading + p { margin-top: 0; }
+#preferences section:has(.buttons button:not([hidden])) { padding-bottom: 5px; }
+#preferences .buttons button, #lockInSettings { font-size: 15px; }
+#preferences button svg { width: 17px; }
+#preferences p:empty, #locked p:empty, #protection p:empty { display: none; }
+#preferences #offlineStatus, #locked #unlockStatus, #protection #protectStatus { color: var(--secondary); margin-bottom: 8px; }
+#protection p { margin-top: 10px; }
+#protectForm, #passkeyChoice { margin-top: 20px; }
+#protectForm input + p { margin-top: 0; font-size: 14px; }
+#protectForm .btn, #unlockForm .btn, #usePassword { margin-top: 8px; }
+#unlockPasskey, #savePasskey, #usePassword { width: 100%; }
+#locked { width: min(100%, 360px); grid-template-columns: minmax(0, 1fr); }
+#locked h1 { font-size: clamp(23px, 6.7vw, 28px); }
+#unlockForm, #protectForm { margin-bottom: 0; grid-template-columns: minmax(0, 1fr); }
+.secret-field { position: relative; }
+.secret-field input:not([type=file]) { padding-right: 48px; }
+.secret-field button { position: absolute; width: 46px; right: 0; top: 1px; color: var(--secondary); }
+.secret-field button[aria-pressed="true"] svg:first-child,
+.secret-field button[aria-pressed="false"] svg:last-child { display: none; }
+@media (max-height: 670px) {
+  #offlineBar { margin: -6px 0 12px; padding: 1px 10px; }
 }

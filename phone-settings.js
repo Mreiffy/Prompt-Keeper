@@ -14,7 +14,7 @@ const issues = {
 
 export function setupPhone({ headers, prompts, selected, confirmAction, refreshLibrary }) {
   const el = suffix => document.getElementById("phone" + suffix);
-  const dialog = el("Dialog"), form = el("Form"), mode = el("Mode"), edit = el("Edit");
+  const dialog = el("Dialog"), form = el("Form"), mode = el("Mode"), edit = el("Edit"), offline = el("Offline");
   const button = el("Start"), status = el("Status"), filter = el("Filter");
   const chosen = new Set();
   let session = { state: "off" }, busy = false, ready = false, timer, generation = 0;
@@ -36,6 +36,9 @@ export function setupPhone({ headers, prompts, selected, confirmAction, refreshL
     el("Count").textContent = count + " selected";
     button.disabled = busy || !ready || (mode.value === "selected" && !count && !edit.checked);
     el("Retry").disabled = el("Replace").disabled = busy;
+    el("OfflineHint").hidden = !offline.checked && !session.offline;
+    el("OfflineHint").textContent = (offline.checked ? "In iPhone settings, choose Save offline. " : "") +
+      "A disconnected phone can use its copy until this pairing expires, even if you turn access off.";
     el("ScopeHint").textContent = (mode.value === "regular" ? "Includes future regular prompts. " : "") +
       "Private prompts, terminal commands, notes and history stay on this computer." +
       (edit.checked ? " New prompts follow your agent access settings." : "");
@@ -66,6 +69,7 @@ export function setupPhone({ headers, prompts, selected, confirmAction, refreshL
     chosen.clear();
     for (const id of ids) chosen.add(id);
     edit.checked = !!session.edit;
+    offline.checked = !!session.offline;
     mode.value = session.mode || "selected";
     el("Duration").hidden = session.state !== "off";
     el("Days").value = String(session.days || 1);
@@ -84,8 +88,8 @@ export function setupPhone({ headers, prompts, selected, confirmAction, refreshL
     const paired = next.state === "paired", pairing = next.state === "pairing", off = next.state === "off";
     el("Indicator").hidden = off;
     el("Settings").textContent = off ? "Connect iPhone" : "Manage iPhone";
-    el("Summary").textContent = off ? "Use selected prompts in Safari over Tailscale."
-      : paired ? "Paired · " + (next.edit ? "Can edit" : "View only") : "Waiting for iPhone";
+    el("Summary").textContent = off ? "Pair over Tailscale and choose offline access."
+      : paired ? "Paired · " + (next.edit ? "Can edit" : "View only") + (next.offline ? " · Offline allowed" : "") : "Waiting for iPhone";
     clearTimeout(timer);
     if (!off || dialog.open) timer = setTimeout(refresh, pairing || next.state === "starting" ? 1500 : 12_000);
     if (!dialog.open || (!changed && !reset)) return;
@@ -160,6 +164,7 @@ export function setupPhone({ headers, prompts, selected, confirmAction, refreshL
   }
   async function change(data) {
     if (busy) return;
+    const hadOffline = session.state === "paired" && session.offline;
     busy = true;
     generation++;
     enableSubmit();
@@ -175,7 +180,8 @@ export function setupPhone({ headers, prompts, selected, confirmAction, refreshL
       display(next, true);
       if (secret && dialog.open) await showCode(result);
       if (data.action === "update") status.textContent = "Access saved.";
-      if (data.action === "stop") status.textContent = "iPhone access is off.";
+      if (data.action === "stop") status.textContent = hadOffline ?
+        "Live access is off. A saved copy can still be used until it expires. Remove it on the iPhone to erase it now." : "iPhone access is off.";
     } catch {
       status.textContent = "Can’t confirm the change. Reopen iPhone access to check it.";
     } finally {
@@ -197,7 +203,7 @@ export function setupPhone({ headers, prompts, selected, confirmAction, refreshL
   dialog.onclose = () => { clearCode(); el("Items").replaceChildren(); };
   filter.oninput = mode.onchange = renderItems;
   filter.onkeydown = event => { if (event.key === "Enter") event.preventDefault(); };
-  edit.onchange = enableSubmit;
+  offline.onchange = edit.onchange = enableSubmit;
   el("Items").onchange = ({ target }) => {
     if (target.checked) chosen.add(target.value);
     else chosen.delete(target.value);
@@ -206,12 +212,13 @@ export function setupPhone({ headers, prompts, selected, confirmAction, refreshL
   form.onsubmit = event => {
     event.preventDefault();
     if (!button.disabled) void change({ action: session.state === "paired" ? "update" : "start",
-      mode: mode.value, ids: [...chosen], edit: edit.checked, days: Number(el("Days").value) });
+      mode: mode.value, ids: [...chosen], edit: edit.checked, offline: offline.checked, days: Number(el("Days").value) });
   };
   el("Stop").onclick = () => change({ action: "stop" });
   el("Replace").onclick = async () => {
     if (session.state === "paired" && !await confirmAction("Replace this phone?",
-      "The current phone will lose access immediately. Scan the new code to reconnect.", "Replace phone")) return;
+      "The current phone will lose live access. " + (session.offline ? "Its offline copy can remain until expiry. " : "") +
+      "Scan the new code to reconnect.", "Replace phone")) return;
     void change({ action: "replace" });
   };
   el("Retry").onclick = check;

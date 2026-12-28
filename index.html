@@ -283,7 +283,7 @@
       <button id="phoneClose" class="icon-btn" type="button" aria-label="Close iPhone access"><i data-lucide="x"></i></button>
     </div>
     <div id="phoneIntro">
-      <p>Use Prompt Keeper in Safari while this computer is awake. Sign in to Tailscale with the same account on both devices.</p>
+      <p>Sign in to Tailscale with the same account on both devices. Keep this computer awake to pair or edit. You can also save prompts for offline use.</p>
       <div class="phone-network">
         <i data-lucide="shield-check" aria-hidden="true"></i>
         <span id="phoneCheck" role="status"></span>
@@ -327,6 +327,10 @@
         <p id="phoneCount" class="muted"></p>
       </div>
       <label class="check-line"><input type="checkbox" id="phoneEdit">Allow creating and editing prompts</label>
+      <div>
+        <label class="check-line"><input type="checkbox" id="phoneOffline" aria-describedby="phoneOfflineHint">Allow an encrypted offline copy</label>
+        <p class="muted" id="phoneOfflineHint" hidden>In iPhone settings, choose Save offline. A disconnected phone can use the copy until this pairing expires, even if you turn access off.</p>
+      </div>
       <p class="muted" id="phoneScopeHint">Private prompts, terminal commands, notes and history stay on this computer.</p>
       <button id="phoneStart" class="btn primary" type="submit" disabled>Start pairing</button>
     </form>
@@ -347,7 +351,7 @@
     </div>
     <div class="settings-row"><div><h3>Storage</h3><p>Private, on this device</p></div><span class="status-badge"><span class="storage-dot"></span>Local</span></div><div class="settings-row"><div><h3>Regular prompt backups</h3><p id="settingsLibraryCount"></p></div><div class="inline-actions"><button id="openBackupsBtn" class="btn ghost small"><i data-lucide="history"></i>Backups</button><button id="importBtn" class="btn ghost small"><i data-lucide="upload"></i>Import</button><button id="exportBtn" class="btn ghost small"><i data-lucide="download"></i>Export</button></div></div><input id="importFile" type="file" accept="application/json,.json" hidden /><div class="settings-row"><div><h3>Chat integrations</h3><p>Use regular prompts in browser chats and agents.</p></div><button id="chatSettings" class="btn small" type="button">Set up chat</button></div>
     <div class="settings-row"><div><h3>Agent access</h3><p id="agentSummary">Choose which prompts MCP agents can read.</p></div><button id="manageAgents" class="btn small" type="button">Manage access</button></div>
-    <div class="settings-row"><div><h3>iPhone access</h3><p id="phoneSummary">Use selected prompts in Safari over Tailscale.</p></div>
+    <div class="settings-row"><div><h3>iPhone access</h3><p id="phoneSummary">Pair over Tailscale and choose offline access.</p></div>
       <button id="phoneSettings" type="button" class="btn small" aria-haspopup="dialog">Connect iPhone</button>
     </div>
     <div class="settings-row"><div><h3>Browser access</h3><p>Connect a browser or chat extension on this computer.</p></div><div class="shared-actions"><button id="browserCodeBtn" type="button" class="btn small">Get code</button><button id="forgetBrowsersBtn" type="button" class="btn ghost small">Forget browsers</button></div></div>

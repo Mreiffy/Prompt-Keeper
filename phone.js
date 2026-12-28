@@ -1,6 +1,8 @@
 import { connectProfile, forgetProfile } from "./browser-access.js";
 import { promptColors, colorName, colorBadge } from "./prompt-colors.js";
 import { itemVariables, inputOptions, itemText } from "./template.js";
+import { setupOffline } from "./phone-copy.js";
+import { removeShell } from "./phone-offline.js";
 
 const $ = id => document.getElementById(id);
 const views = ["list", "reader", "compose"];
@@ -9,6 +11,7 @@ history.replaceState(null, "", "/");
 let token, revision, prompts = [], current, values, usable = false, view = "list";
 let canEdit, agentVisible, dirty = false, saving = false, busy = false, requestId;
 let limit = 60, listTop = 0, epoch = 0, refreshInFlight;
+let offline = false, resumeTask, retryAfter = 0;
 const entry = (tag, text, cls) => {
   const el = document.createElement(tag);
   el.textContent = text;
@@ -23,23 +26,47 @@ const actionIcon = name => {
   return icon;
 };
 window.lucide.createIcons();
-$("home").hidden = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+$("saveLocation").hidden = $("home").hidden = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
 $("share").hidden = !navigator.share;
 $("labelColor").add(new Option("No color", ""));
 for (const color of promptColors) $("labelColor").add(new Option(colorName(color), color));
 
+const copies = setupOffline({
+  download: revision => api("offline", { revision }),
+  refresh, failed, lockWorkspace: resetWorkspace, forget, openCopy,
+  draft: () => view === "compose" && dirty ? {
+    item: current, requestId, title: $("title").value, content: $("content").value,
+    color: $("labelColor").value, favorite: $("favorite").checked,
+  } : null,
+  onForget: () => landing("This computer was forgotten in another tab."),
+  expire: () => endSession("This copy expired or the clock changed. Pair again to save a fresh copy."),
+  removed(anotherTab) {
+    if (offline || anotherTab) {
+      resetWorkspace();
+      landing("Offline copy removed. Reconnect when your computer is awake.", true);
+    } else announce("Offline copy removed.");
+  },
+});
+
 function landing(message, retry = false) {
   $("preferences").close();
+  $("locked").hidden = true;
   $("join").hidden = false;
   $("workspace").hidden = true;
   $("joinNote").textContent = message;
   $("pair").hidden = $("pairHelp").hidden = retry;
   $("reconnect").hidden = !retry;
-  $("forget").hidden = !retry || !token;
+  $("forget").hidden = !retry;
   $("joinHeading").focus();
 }
-function clearSession() {
+function resetWorkspace() {
   epoch++;
+  resumeTask?.abort();
+  resumeTask = null;
+  offline = false;
+  $("preferences").close();
+  $("workspace").hidden = true;
+  $("offlineBar").hidden = true;
   token = revision = current = values = null;
   canEdit = usable = false;
   listTop = 0;
@@ -49,32 +76,49 @@ function clearSession() {
   $("editor").reset();
   $("query").value = "";
   $("favorites").setAttribute("aria-pressed", "false");
-  for (const id of ["results", "name", "text", "meta", "fields", "colors", "notice"]) $(id).replaceChildren();
+  for (const id of ["results", "name", "text", "meta", "fields", "colors", "notice", "missing", "offlineStatus",
+    "savedTime", "connection", "offlineHint", "copyScope", "count"]) $(id).replaceChildren();
+  $("filterLabel").querySelector("span").textContent = "All colors";
+  $("count").removeAttribute("aria-label");
   $("conflict").hidden = true;
-  void forgetProfile().catch(() => {});
+}
+async function endSession(message) {
+  resetWorkspace();
+  copies.reset();
+  try { await forgetProfile(); }
+  catch { message = "Couldn’t erase local storage. Clear this site’s data in Safari to finish."; }
+  copies.forgotten();
+  await removeShell().catch(() => {});
+  landing(message);
 }
 
-async function api(path, data = {}) {
-  const owner = token;
+async function request(path, data, owner, signal) {
   const res = await fetch("/api/" + path, {
-    method: "POST", headers: { "Content-Type": "application/json", "X-Prompt-Keeper-Access": token },
-    redirect: "error", cache: "no-store", body: JSON.stringify(data), signal: AbortSignal.timeout(12_000),
+    method: "POST", headers: { "Content-Type": "application/json", "X-Prompt-Keeper-Access": owner },
+    redirect: "error", cache: "no-store", body: JSON.stringify(data), signal,
   });
-  if (owner !== token) throw new Error("Connection changed");
   if (!res.ok) throw Object.assign(new Error(), { status: res.status });
   return res.json();
 }
+async function api(path, data = {}) {
+  const owner = token;
+  if (!owner || offline) throw new Error("Live connection required");
+  const result = await request(path, data, owner, AbortSignal.timeout(12_000));
+  if (owner !== token) throw new Error("Connection changed");
+  return result;
+}
 function failed(error) {
   if (!token) return;
-  if (error.status === 401) {
-    clearSession();
-    landing("This connection ended. Get a new pairing code on your computer.");
+  if (error.status === 401 || error.status === 403) {
+    void endSession("This connection ended. Get a new pairing code on your computer.");
   } else if (error.status === 404 && view !== "list") {
     revision = null;
     current = null;
     show("list");
     announce("This prompt is no longer available.");
     void refresh();
+  } else if (copies.snapshot && view !== "compose" && (!error.status || error.status >= 500)) {
+    openCopy(copies.snapshot, false);
   } else {
     landing("Can’t reach your computer. Check Tailscale and iPhone access in Prompt Keeper, then try again.", true);
   }
@@ -85,12 +129,13 @@ async function connect(code) {
   $("pair").querySelector("button").disabled = true;
   $("joinNote").textContent = "Connecting to your computer…";
   try {
-    token = await connectProfile(code);
+    token = await connectProfile(code, AbortSignal.timeout(10_000));
     if (!token) return landing("Enter the code from Prompt Keeper on your computer.");
     revision = null;
     await refresh();
   } catch (err) {
-    if (err instanceof TypeError) landing("Check that both devices are online with Tailscale turned on.", true);
+    if (copies.saved) copies.lock("Couldn’t connect. Unlock your saved copy.");
+    else if (err instanceof TypeError || err.name === "TimeoutError") landing("Check that both devices are online with Tailscale turned on.", true);
     else landing(code ? "That code didn’t work. Check the digits or get a new code." : "Get a new pairing code on your computer.");
   } finally {
     $("pair").reset();
@@ -105,22 +150,30 @@ $("pair").onsubmit = event => {
   else $("joinNote").textContent = "Enter all eight digits.";
 };
 $("reconnect").onclick = () => token ? refresh() : connect();
-$("forget").onclick = () => {
-  if (!confirm("Clear this phone’s saved key and any unsaved edits? Turn off iPhone access on your computer too.")) return;
-  clearSession();
-  landing("Forgot this computer. Choose Replace phone on your computer to pair again.");
-};
+function forget() {
+  if (!confirm("Clear the saved key, offline copy and any unsaved edits from this iPhone? Turn off access on your computer too.")) return;
+  void endSession("Forgot this computer. Choose Replace phone on your computer to pair again.");
+}
+$("forget").onclick = forget;
 $("disconnect").onclick = async () => {
-  if (!confirm("Disconnect this iPhone and turn off access on your computer?")) return;
+  if (offline) return forget();
+  if (!confirm("Disconnect this iPhone, remove its offline copy and turn off access on your computer?")) return;
   try { await api("disconnect"); }
   catch (err) { return failed(err); }
-  clearSession();
-  landing("Disconnected. Start a new pairing on your computer to connect again.");
+  await endSession("Disconnected. Start a new pairing on your computer to connect again.");
 };
-$("settings").onclick = () => $("preferences").showModal();
+$("settings").onclick = () => {
+  $("offlineStatus").textContent = "";
+  $("preferences").showModal();
+  $("preferences").scrollTop = 0;
+};
 $("done").onclick = () => $("preferences").close();
 
 function toolbar() {
+  $("lockNow").hidden = !offline;
+  $("offlineBar").hidden = !offline;
+  $("source").textContent = offline ? "Encrypted copy" : "Private connection";
+  $("disconnect").textContent = offline ? "Forget this computer" : "Disconnect iPhone";
   $("brand").hidden = $("settings").hidden = view !== "list";
   $("new").hidden = !canEdit || view !== "list";
   $("back").hidden = view !== "reader";
@@ -235,9 +288,10 @@ function renderReader(item, keepValues = false) {
 $("variables").onreset = event => { event.preventDefault(); renderReader(current); };
 $("variables").onsubmit = event => { event.preventDefault(); if (usable) $("copy").click(); };
 async function read(id) {
+  if (!copies.check()) return;
   const ticket = ++epoch;
   try {
-    const result = await api("prompt", { id });
+    const result = offline ? prompts.find(p => p.id === id) : await api("prompt", { id });
     if (ticket !== epoch) return;
     renderReader(result);
     show("reader");
@@ -249,10 +303,15 @@ async function read(id) {
   }
 }
 async function verifiedText() {
+  if (!copies.check()) throw new Error("Offline copy expired.");
   const item = current, text = $("text").textContent;
+  if (offline) return text;
   let latest;
   try { latest = await api("prompt", { id: item.id }); }
-  catch (err) { failed(err); throw new Error("Reconnect to check the latest prompt."); }
+  catch (err) {
+    failed(err);
+    throw new Error(offline ? "Review the saved text and try again." : "Reconnect to check the latest prompt.");
+  }
   if (view !== "reader" || item !== current || $("text").textContent !== text) throw new Error("Review the prompt and try again.");
   if (item.version !== latest.version) {
     renderReader(latest, true);
@@ -319,7 +378,7 @@ function navigateBack() {
 }
 $("back").onclick = $("cancelEdit").onclick = () => history.back();
 window.onpopstate = () => {
-  if (!token || view === "list") return;
+  if ((!token && !offline) || view === "list") return;
   if (saving || (dirty && !confirm("Discard your unsaved changes?"))) {
     history.pushState({ view }, "", "/");
     return;
@@ -368,10 +427,81 @@ $("editor").onsubmit = event => { event.preventDefault(); void save(false); };
 $("saveCopy").onclick = () => save(true);
 $("latest").onclick = () => history.back();
 
-async function sync() {
+async function openCopy(snapshot, probe = true) {
+  if (!copies.check()) return;
+  const previous = current;
+  token = revision = null;
+  offline = true;
+  retryAfter = 0;
+  canEdit = dirty = false;
+  if (probe && navigator.onLine) {
+    // Give a reachable computer a chance to revoke or narrow the grant
+    // before showing any cached prompt. A sleeping Mac must not block startup.
+    $("unlockStatus").textContent = "Checking for updates…";
+    await reconnect(false, 1800);
+    if (!offline || copies.snapshot !== snapshot || document.hidden) return;
+  }
+  prompts = snapshot.prompts.map(p => ({ ...p, excerpt: p.content.slice(0, 140) }));
+  copies.setLive(null);
+  $("locked").hidden = $("join").hidden = true;
+  $("workspace").hidden = false;
+  $("preferences").close();
+  $("release").textContent = "Version " + snapshot.release.version;
+  $("accessLabel").textContent = "View only";
+  $("connection").textContent = "You’re using the copy on this iPhone.";
+  $("savedTime").textContent = "Saved " + new Date(snapshot.savedAt).toLocaleString(undefined, {
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
+  filters();
+  renderList();
+  const item = previous && prompts.find(p => p.id === previous.id);
+  if (item) renderReader(item, true);
+  show(item ? "reader" : "list");
+  if (previous && previous.version !== item?.version)
+    announce(item ? "This copy may be older. Review the saved text before copying." : "That prompt isn’t in your saved copy.");
+  if (copies.hasDraft) announce("Your live draft is locked in this tab. Reconnect to continue editing.");
+}
+
+// Keep the saved view usable while looking for the computer. A network
+// failure never expands access. A definitive refusal clears the local copy.
+async function reconnect(manual = false, timeout = 5000) {
+  if (!offline || resumeTask || !copies.check()) return;
+  const task = resumeTask = new AbortController();
+  const opening = $("workspace").hidden;
+  const timer = setTimeout(() => task.abort(), timeout);
+  $("tryLive").disabled = true;
+  if (manual) $("tryLive").textContent = "Connecting…";
+  try {
+    const owner = await connectProfile(null, task.signal);
+    if (!owner) throw new Error("No paired profile");
+    const data = await request("library", {}, owner, task.signal);
+    if (task.signal.aborted || !offline || !copies.check()) return;
+    token = owner;
+    offline = false;
+    await sync(data);
+    if (token && !opening && !$("notice").textContent) announce("Reconnected to your computer.");
+  } catch (err) {
+    if (resumeTask !== task) return;
+    if (err.status === 401 || err.status === 403) return endSession("Access ended. Pair again to use this computer.");
+    retryAfter = Date.now() + 60_000;
+    if (manual) announce("Computer unavailable. You can keep using this copy.");
+  } finally {
+    clearTimeout(timer);
+    if (resumeTask === task) resumeTask = null;
+    $("tryLive").disabled = false;
+    $("tryLive").textContent = "Reconnect";
+  }
+}
+$("tryLive").onclick = () => reconnect(true);
+window.addEventListener("online", () => { if (!document.hidden) void reconnect(); });
+window.addEventListener("offline", () => {
+  if (token && copies.snapshot && view !== "compose") openCopy(copies.snapshot, false);
+});
+
+async function sync(initial) {
   const ticket = epoch;
   try {
-    const data = await api("library", { revision });
+    const data = initial || await api("library", { revision });
     if (ticket !== epoch || saving) return;
     const opening = $("workspace").hidden;
     if (!data.unchanged) {
@@ -380,6 +510,7 @@ async function sync() {
       revision = data.revision;
       canEdit = data.edit;
       agentVisible = data.agentVisible;
+      copies.setLive(data);
       $("accessLabel").textContent = canEdit ? "Can edit" : "View only";
       $("release").textContent = "Version " + data.release.version;
       $("connection").textContent = $("accessLabel").textContent + " · Turns off " +
@@ -406,9 +537,26 @@ async function sync() {
       }
     }
     $("workspace").hidden = false;
-    $("join").hidden = true;
+    $("locked").hidden = $("join").hidden = true;
     if (opening && view !== "compose") show(view);
     toolbar();
+    if (canEdit && copies.hasDraft && view === "list") {
+      const draft = await copies.getDraft();
+      if (draft && token && canEdit && (!draft.item || prompts.some(p => p.id === draft.item.id))) {
+        if (draft.item) {
+          renderReader(draft.item);
+          history.pushState({ view: "reader" }, "", "/");
+        }
+        edit(draft.item);
+        requestId = draft.requestId;
+        $("title").value = draft.title;
+        $("content").value = draft.content;
+        $("labelColor").value = draft.color;
+        $("favorite").checked = draft.favorite;
+        dirty = true;
+        announce("Your unsaved draft is back. Review it before saving.");
+      }
+    }
   } catch (err) { if (ticket === epoch) failed(err); }
 }
 function refresh() {
@@ -419,13 +567,21 @@ function refresh() {
   }
   return refreshInFlight.promise;
 }
-document.addEventListener("visibilitychange", async () => {
-  if (document.hidden) document.body.classList.add("covered");
-  else {
-    await refresh();
-    if (!document.hidden) document.body.classList.remove("covered");
-  }
-});
-window.addEventListener("pageshow", event => { if (event.persisted) void refresh(); });
-setInterval(() => { if (!document.hidden && !$("workspace").hidden) void refresh(); }, 15_000);
-void connect(pairing);
+function hide() {
+  document.body.classList.add("covered");
+  if (copies.snapshot) copies.lock();
+  else if ($("protection").open || !$("locked").hidden) copies.cancel();
+}
+async function resume() {
+  if (copies.check()) await refresh();
+  if (!document.hidden) document.body.classList.remove("covered");
+}
+document.addEventListener("visibilitychange", () => document.hidden ? hide() : void resume());
+window.addEventListener("pagehide", hide);
+window.addEventListener("pageshow", event => { if (event.persisted) void resume(); });
+setInterval(() => {
+  if (document.hidden || !copies.check() || $("workspace").hidden) return;
+  if (offline) { if (navigator.onLine && Date.now() >= retryAfter) void reconnect(); }
+  else void refresh();
+}, 15_000);
+if (!await copies.initialize(pairing)) void connect(pairing);

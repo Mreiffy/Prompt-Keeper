@@ -55,6 +55,8 @@ test("desktop pairing defaults to one read-only prompt, accepts a manual code an
   assert.equal(await desktop.locator("#phoneItems input").count(), 2);
   assert.equal(await desktop.locator("#phoneItems input:checked").count(), 1);
   assert.equal(await desktop.isChecked("#phoneEdit"), false);
+  assert.equal(await desktop.isChecked("#phoneOffline"), false);
+  assert.ok(await desktop.isHidden("#phoneOfflineHint"));
   assert.equal(await desktop.inputValue("#phoneDays"), "1");
   await desktop.selectOption("#phoneDays", "7");
   await desktop.fill("#phoneFilter", "nothing matches");
@@ -86,8 +88,16 @@ test("desktop pairing defaults to one read-only prompt, accepts a manual code an
   assert.ok(await desktop.isVisible("#phoneIndicator"));
   assert.equal(await desktop.textContent("#phonePIN"), "");
   assert.equal(await desktop.getAttribute("#phoneQR", "src"), null);
+  assert.equal((await app.control()).offline, false);
+  await desktop.check("#phoneOffline");
+  assert.ok(await desktop.isVisible("#phoneOfflineHint"));
+  assert.match(await desktop.innerText("#phoneOfflineHint"), /even if you turn access off/);
+  await desktop.click("#phoneStart");
+  await desktop.waitForFunction(() => document.getElementById("phoneStatus").textContent === "Access saved.");
+  assert.equal((await app.control()).offline, true);
   await desktop.click("#phoneStop");
   await desktop.waitForSelector("#phoneIndicator", { state: "hidden" });
+  assert.match(await desktop.innerText("#phoneStatus"), /saved copy/);
   await renew(page);
   await page.waitForSelector("#forget");
   assert.ok(await page.isHidden("#workspace"));

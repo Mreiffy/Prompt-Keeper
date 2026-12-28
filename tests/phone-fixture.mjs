@@ -1,5 +1,5 @@
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
 import path from "node:path";
 import { appDirectory, localFetch, mutationHeaders, startTestServer } from "./helpers.mjs";
 
@@ -71,4 +71,29 @@ export async function routePhone(page, app) {
       await route.fulfill({ status, headers, body });
     } catch { await route.abort(); }
   });
+}
+
+// Unlike page.route(), a real loopback origin also handles the worker's own
+// requests. No Tailscale login, external traffic or persistent browser needed.
+export async function phoneOrigin(app, { observe, fail } = {}) {
+  const proxy = createServer(async (req, res) => {
+    try {
+      if (fail?.(req.url)) { res.writeHead(503); return res.end(); }
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = chunks.length ? Buffer.concat(chunks).toString() : undefined;
+      observe?.(req.url, body);
+      const headers = {};
+      for (const key of ["origin", "sec-fetch-site", "x-prompt-keeper-access", "content-type"]) {
+        if (req.headers[key]) headers[key] = req.headers[key];
+      }
+      if (headers.origin === base) headers.origin = origin;
+      const result = await app.phone(req.url, body, headers);
+      res.writeHead(result.status, result.headers);
+      res.end(result.body);
+    } catch { res.destroy(); }
+  });
+  await new Promise(resolve => proxy.listen(0, "127.0.0.1", resolve));
+  const base = "http://localhost:" + proxy.address().port;
+  return { base, close: () => { proxy.closeAllConnections(); proxy.close(); } };
 }
