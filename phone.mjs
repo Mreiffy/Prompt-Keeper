@@ -18,20 +18,32 @@ const files = new Map([
   ["/manifest.webmanifest", ["phone.webmanifest", "application/manifest+json"]],
   ["/icon.svg", ["icon.svg", "image/svg+xml"]],
   ["/phone-icon.png", ["phone-icon.png", "image/png"]],
-  ...["browser-access", "appearance", "template", "prompt-colors", "vendor/lucide.min"]
+  ...["browser-access", "appearance", "template", "prompt-colors", "phone-offline", "phone-copy", "encryption", "vendor/lucide.min"]
     .map(name => ["/" + name + ".js", [name + ".js", "text/javascript"]]),
 ]);
 
+// Only this fixed list of public app assets can be installed for offline use.
+// A change to any asset also updates the service worker and its cache name.
+function workerScript() {
+  const body = readFileSync(new URL("./phone-worker.js", import.meta.url), "utf8");
+  const hash = createHash("sha256").update(body);
+  for (const [route, [file]] of files) hash.update(route).update(readFileSync(new URL(file, import.meta.url)));
+  const name = "prompt-keeper-phone-" + files.size + "-" + hash.digest("hex");
+  return "const CACHE = " + JSON.stringify(name) + ", ASSETS = " + JSON.stringify([...files.keys()]) + ";\n" + body;
+}
+
 function policy(input, rows) {
   if (typeof input?.edit !== "boolean" || !["regular", "selected"].includes(input.mode)) return null;
-  if (input.mode === "regular") return { edit: input.edit, ids: null };
+  if (input.offline !== undefined && typeof input.offline !== "boolean") return null;
+  const offline = input.offline === true;
+  if (input.mode === "regular") return { edit: input.edit, offline, ids: null };
   if (!Array.isArray(input.ids) || input.ids.length > 5000 ||
       !input.ids.every(id => typeof id === "string" && id.length && id.length <= 120)) return null;
   const wanted = new Set(input.ids);
   const ids = new Set();
   for (const p of rows()) if (wanted.has(p.id) && !p.deletedAt && !isCommand(p)) ids.add(p.id);
   if (ids.size !== wanted.size || (!ids.size && !input.edit)) return null;
-  return { edit: input.edit, ids };
+  return { edit: input.edit, offline, ids };
 }
 
 function allowed(p, scope) {
@@ -54,7 +66,7 @@ function access(s, input, now) {
     const key = browserKey(input.publicKey);
     if (!key || typeof input.code !== "string" || (input.code !== s.pin && !matches(input.code, s.secret))) return null;
     s.pin = s.secret = null;
-    s.device = { key, id: random(), token: random(), challenges: new Map() };
+    s.device = { key, id: random(), token: random(), grant: randomUUID(), challenges: new Map() };
     s.until = now + s.days * 24 * 60 * minute;
     return { access: s.device.token, id: s.device.id };
   }
@@ -103,9 +115,9 @@ export function createPhoneBridge({ library, securityHeaders, readBody,
     const s = current;
     if (!valid(s)) return { state: "off" };
     if (!s.ready) return { state: "starting" };
-    const { edit, ids } = s.scope;
+    const { edit, offline, ids } = s.scope;
     return { state: s.device ? "paired" : "pairing", session: s.id, until: s.until, days: s.days,
-      origin: "https://" + s.endpoint.host, edit, mode: ids ? "selected" : "regular", ids: ids ? [...ids] : [] };
+      origin: "https://" + s.endpoint.host, edit, offline, mode: ids ? "selected" : "regular", ids: ids ? [...ids] : [] };
   }
   function code(s) {
     s.id = randomUUID();
@@ -129,6 +141,7 @@ export function createPhoneBridge({ library, securityHeaders, readBody,
       if (input.action === "replace") return code(current);
       const scope = policy(input, library.index);
       if (!scope) return { problem: "selection" };
+      if (!scope.offline && current.device) current.device.grant = randomUUID();
       current.scope = scope;
       current.id = randomUUID();
       return status();
@@ -162,13 +175,18 @@ export function createPhoneBridge({ library, securityHeaders, readBody,
     try {
       if (!valid(s) || !s.ready || !trustedRequest(req, s.endpoint)) return send(res, 403, {});
       const route = req.url;
+      if (req.method === "GET" && /^\/phone-worker\.js(?:\?install=[0-9a-f-]{36})?$/.test(route)) {
+        const script = workerScript();
+        res.writeHead(200, { "Content-Type": "text/javascript" });
+        return res.end(script);
+      }
       if (req.method === "GET" && files.has(route)) {
         const [file, mime] = files.get(route);
         const bytes = readFileSync(new URL(file, import.meta.url));
-        res.writeHead(200, { "Content-Type": mime });
+        res.writeHead(200, { "Content-Type": mime, "X-Prompt-Keeper-Asset": "phone" });
         return res.end(bytes);
       }
-      if (req.method !== "POST" || !["/api/access", "/api/library", "/api/prompt", "/api/save", "/api/disconnect"].includes(route))
+      if (req.method !== "POST" || !["/api/access", "/api/library", "/api/offline", "/api/prompt", "/api/save", "/api/disconnect"].includes(route))
         return send(res, 404, {});
       if (req.headers["content-type"] !== "application/json") return send(res, 415, {});
       const input = JSON.parse(await readBody(req, route === "/api/save" ? 1_250_000 : 2048));
@@ -185,13 +203,27 @@ export function createPhoneBridge({ library, securityHeaders, readBody,
         res.once("finish", () => stop(s));
         return send(res, 200, {});
       }
-      if (route === "/api/library") {
+      if (route === "/api/library" || route === "/api/offline") {
+        const copy = route === "/api/offline";
+        if (copy && !s.scope.offline) return send(res, 403, {});
         const revision = digest([s.id, library.revision(), library.agentMode()]);
-        if (input?.revision === revision) return send(res, 200, { unchanged: true });
+        if (copy && input?.revision !== revision) return send(res, 409, {});
+        if (!copy && input?.revision === revision) return send(res, 200, { unchanged: true });
         const prompts = [];
-        for (const p of library.index()) if (allowed(p, s.scope)) prompts.push({ ...summary(p), excerpt: p.content.slice(0, 140) });
-        return send(res, 200, { prompts, revision, edit: s.scope.edit, agentVisible: library.agentMode() === "regular",
-          release: library.release, until: s.until });
+        let size = 0;
+        for (const p of library.index()) {
+          if (!allowed(p, s.scope)) continue;
+          if (copy) {
+            const item = detail(p);
+            size += Buffer.byteLength(JSON.stringify(item));
+            if (size > 8_000_000) return send(res, 413, {});
+            prompts.push(item);
+          } else prompts.push({ ...summary(p), excerpt: p.content.slice(0, 140) });
+        }
+        const data = { prompts, revision, release: library.release, until: s.until,
+          offlineGrant: s.scope.offline ? s.device.grant : null };
+        if (copy) return send(res, 200, data);
+        return send(res, 200, { ...data, edit: s.scope.edit, agentVisible: library.agentMode() === "regular" });
       }
       const save = route === "/api/save";
       if (save && !s.scope.edit) return send(res, 403, {});

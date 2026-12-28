@@ -7,6 +7,9 @@ phone-network.mjs
 phone-settings.js
 phone.html
 phone.js
+phone-worker.js
+phone-offline.js
+phone-copy.js
 encryption.js
 phone.css
 phone.webmanifest

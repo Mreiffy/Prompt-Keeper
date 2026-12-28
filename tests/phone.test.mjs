@@ -232,3 +232,89 @@ test("expiry also applies after sleep, and closing the foreground proxy revokes 
   assert.equal(bridge.status().state, "off");
   assert.ok(signal.aborted);
 });
+
+test("offline copies require a separate grant, a current selection and live pairing", async t => {
+  const app = await setup(t);
+  assert.equal((await app.control({ ...start, offline: "true" })).problem, "selection");
+  const pairing = await app.control(start);
+  assert.equal(pairing.offline, false);
+  const headers = auth((await app.phone("/api/access", enroll(pairing.pin))).json().access);
+  const list = async () => (await app.phone("/api/library", {}, headers)).json();
+  const snapshot = (revision, more) => app.phone("/api/offline", { revision, ...more }, headers);
+  const original = await list();
+  assert.equal(original.offlineGrant, null);
+  assert.equal((await app.phone("/api/offline")).status, 404);
+  assert.equal((await app.phone("/api/offline", {})).status, 401);
+  assert.equal((await snapshot(original.revision)).status, 403);
+  assert.equal((await localFetch(app.base + "/api/offline")).status, 404);
+  const set = async offline => app.control({ ...start, action: "update", session: (await app.control()).session, offline });
+  await set(true);
+  const allowed = await list();
+  assert.ok(allowed.offlineGrant);
+  assert.equal((await snapshot(original.revision)).status, 409);
+  assert.equal((await snapshot()).status, 409);
+  const res = await snapshot(allowed.revision, { ids: ["two", "trash", "command", "legacy"], edit: true });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers["cache-control"], "no-store");
+  const copy = res.json();
+  assert.deepEqual(Object.keys(copy).sort(), ["offlineGrant", "prompts", "release", "revision", "until"]);
+  assert.equal(copy.until, allowed.until);
+  assert.equal(copy.offlineGrant, allowed.offlineGrant);
+  assert.deepEqual(copy.prompts, [(await app.phone("/api/prompt", { id: "one" }, headers)).json()]);
+  assert.deepEqual(Object.keys(copy.prompts[0]).sort(), ["collection", "color", "content", "favorite", "id", "title", "version"]);
+  assert.equal((await app.phone("/api/save", copy.prompts[0], headers)).status, 403);
+  await set(false);
+  assert.equal((await snapshot(allowed.revision)).status, 403);
+  await set(true);
+  assert.notEqual((await list()).offlineGrant, allowed.offlineGrant);
+  await app.control({ action: "update", session: (await app.control()).session, offline: true, edit: true, mode: "regular" });
+  const all = (await snapshot((await list()).revision)).json();
+  assert.deepEqual(all.prompts.map(item => item.id), ["one", "two"]);
+  await app.control({ action: "replace", session: (await app.control()).session });
+  assert.equal((await snapshot(all.revision)).status, 401);
+});
+
+test("the offline shell contains only the packaged phone UI, with no desktop, pairing or API data", async t => {
+  const app = await setup(t);
+  const pairing = await app.control({ ...start, offline: true });
+  const response = await app.phone("/phone-worker.js");
+  assert.equal(response.status, 200);
+  assert.equal(response.headers["content-type"], "text/javascript");
+  assert.equal(response.headers["cache-control"], "no-store");
+  const body = response.body.toString();
+  const assets = JSON.parse(body.match(/ASSETS = (\[.*\]);/)[1]);
+  assert.deepEqual(assets.sort(), ["/", "/phone.js", "/phone.css", "/styles.css", "/phone-icon.png", "/icon.svg",
+    "/browser-access.js", "/phone-offline.js", "/phone-copy.js", "/appearance.js", "/prompt-colors.js", "/encryption.js",
+    "/manifest.webmanifest", "/template.js", "/vendor/lucide.min.js"].sort());
+  for (const url of assets) {
+    const res = await app.phone(url);
+    assert.equal(res.status, 200, url);
+    assert.equal(res.headers["x-prompt-keeper-asset"], "phone", url);
+    assert.ok(!res.body.includes(pairing.secret));
+    assert.ok(!res.body.includes(prompts[0].content));
+  }
+  assert.equal((await app.phone("/phone-worker.js", null, { "tailscale-user-login": "" })).status, 403);
+  assert.equal((await app.phone("/api/library", {})).headers["x-prompt-keeper-asset"], undefined);
+  assert.equal((await fetch(app.base + "/phone-worker.js")).status, 404);
+});
+
+test("an oversized selection is rejected as a whole and can be narrowed without re-pairing", async t => {
+  const content = "x".repeat(200_000);
+  const rows = Array.from({ length: 40 }, (_, i) => ({ ...fixtures[1], content, id: "p" + i, title: "Prompt " + i }));
+  const app = await startPhoneServer({ prompts: rows });
+  t.after(() => app.stop());
+  const pairing = await app.control({ action: "start", mode: "regular", offline: true, edit: false });
+  const headers = auth((await app.phone("/api/access", enroll(pairing.pin))).json().access);
+  async function download() {
+    const { revision } = (await app.phone("/api/library", {}, headers)).json();
+    return app.phone("/api/offline", { revision }, headers);
+  }
+  const large = await download();
+  assert.equal(large.status, 413);
+  assert.deepEqual(large.json(), {});
+  await app.control({ action: "update", session: (await app.control()).session,
+    mode: "selected", ids: ["p1"], offline: true, edit: false });
+  const smaller = await download();
+  assert.equal(smaller.status, 200);
+  assert.deepEqual(smaller.json().prompts.map(p => p.id), ["p1"]);
+});
