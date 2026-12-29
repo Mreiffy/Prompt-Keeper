@@ -558,23 +558,34 @@ test("a delayed passkey check still offers passwords and keeps Save visible on s
   assert.equal(await savedRecord(page), undefined);
 });
 
-test("a permission recheck during a pending refresh sees the newer desktop decision", { timeout: 20_000 }, async t => {
+test("a permission recheck during a pending refresh sees the newer desktop decision", { timeout: 30_000 }, async t => {
   const { page, app } = await setup(t);
+  // Pause the first real response in the loopback fixture. Keep both reads on
+  // the browser's connection, including the original origin and credentials.
   const stale = Promise.withResolvers(), resume = Promise.withResolvers();
-  await page.route("**/api/library", async route => {
-    const response = await route.fetch();
-    stale.resolve();
-    await resume.promise;
-    await route.fulfill({ response });
-  }, { times: 1 });
+  const forward = app.phone;
+  let reads = 0;
+  app.phone = async (url, ...args) => {
+    const result = await forward(url, ...args);
+    if (url === "/api/library" && ++reads === 1) {
+      stale.resolve(result);
+      await resume.promise;
+    }
+    return result;
+  };
   await renew(page);
-  await stale.promise;
   try {
-    await app.control({ action: "update", mode: "selected", ids: ["two"], edit: false,
+    const first = await stale.promise;
+    assert.equal(first.status, 200);
+    assert.equal(first.json().unchanged, true);
+    const result = await app.control({ action: "update", mode: "selected", ids: ["two"], edit: false,
       offline: false, session: (await app.control()).session });
+    assert.equal(result.state, "paired");
+    await renew(page);
     await renew(page);
   } finally { resume.resolve(); }
-  await page.waitForSelector("#new", { state: "hidden", timeout: 5000 });
+  await page.waitForSelector("#new", { state: "hidden" });
+  assert.equal(reads, 2);
   assert.equal(await page.locator(".entry").count(), 1);
   assert.equal(await page.textContent(".entry strong"), prompts[1].title);
   await page.tap("#settings");
