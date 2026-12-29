@@ -166,7 +166,17 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         if let escapeMonitor = escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         if let hotKey = hotKey { UnregisterEventHotKey(hotKey) }
         if let handler = handler { RemoveEventHandler(handler) }
-        // The server may be serving another window or an in-flight operation; leave it running.
+        // Keep the server available to other windows, but close its phone connection.
+        // Send only a stop-specific credential, never the library control token.
+        if let key = serverAuthenticationKey {
+            let done = DispatchSemaphore(value: 0)
+            var request = URLRequest(url: config.baseURL.appendingPathComponent("api/phone/stop"),
+                                     cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1)
+            request.httpMethod = "POST"
+            request.setValue(Self.mac("Prompt Keeper stop phone v1", key), forHTTPHeaderField: "X-Prompt-Keeper-Stop-Phone")
+            URLSession.shared.dataTask(with: request) { _, _, _ in done.signal() }.resume()
+            _ = done.wait(timeout: .now() + 1)
+        }
     }
 
     func setupMainMenu() {

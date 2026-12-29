@@ -146,6 +146,12 @@ export class LibraryStorage {
     return this.connect().prepare("SELECT value FROM metadata WHERE key='revision'").get().value;
   }
 
+  // Stream current rows for compact indexes without loading revision history.
+  *currentPrompts() {
+    const rows = this.connect().prepare("SELECT payload FROM prompts ORDER BY position,id");
+    for (const row of rows.iterate()) yield JSON.parse(row.payload);
+  }
+
   read(ids) {
     const db = this.connect();
     db.exec("BEGIN");

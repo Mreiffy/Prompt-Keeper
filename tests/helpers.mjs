@@ -28,7 +28,7 @@ export function localFetch(url, init = {}) {
   return globalThis.fetch(url, { ...init, headers, redirect: "error" });
 }
 
-export async function startTestServer({ tools = true, freshLibrary = false, sharingUrl, prompts = fixtures } = {}) {
+export async function startTestServer({ tools = true, freshLibrary = false, sharingUrl, prompts = fixtures, prepareApp } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "prompt-keeper-test-"));
   const data = path.join(directory, "data"), bin = path.join(directory, "bin");
   await mkdir(data); await mkdir(bin);
@@ -41,7 +41,8 @@ export async function startTestServer({ tools = true, freshLibrary = false, shar
       await writeFile(file, `#!${process.execPath}\nlet input = ""; process.stdin.on("data", c => input += c); process.stdin.on("end", () => { if (input === "overflow") process.stdout.write("x".repeat(2000000)); else setTimeout(() => { process.stdout.write(JSON.stringify({tool:${JSON.stringify(name)},args:process.argv.slice(2),prompt:input})); }, input === "slow" ? 500 : 0); });\n`, { mode: 0o700 });
     }
   }
-  const child = spawn(process.execPath, [path.join(appDirectory, "server.mjs")], {
+  const app = prepareApp ? await prepareApp(directory) : appDirectory;
+  const child = spawn(process.execPath, [path.join(app, "server.mjs")], {
     env: { ...process.env, ...(sharingUrl ? { PROMPT_KEEPER_SHARING_URL: sharingUrl } : {}), PORT: "0", PROMPT_KEEPER_HOST: "127.0.0.1", PROMPT_KEEPER_DATA_DIR: data, PROMPT_KEEPER_WORKDIR: directory, PATH: bin },
     stdio: ["ignore", "pipe", "pipe"],
   });

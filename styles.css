@@ -604,7 +604,9 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 #vaultStatus:not(:empty) { margin-top: 14px; }
 #vaultStatus[data-error] { color: var(--danger); }
 .settings-select { padding: 7px 10px; border: 1px solid var(--control-border); border-radius: var(--radius); background: var(--surface); color: var(--ink); }
+#settingsDialog { width: min(568px, calc(100% - 32px)); }
 #settingsDialog .dialog-heading { margin-bottom: 8px; }
+.settings-row .shared-actions { justify-content: flex-end; }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; padding: 15px 0; }
 .settings-row ~ .settings-row { border-top: 1px solid var(--line); }
 .settings-row > div { min-width: 0; }
@@ -635,11 +637,19 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
   .app-shell { height: 100dvh; }
   .topbar { height: 58px; min-height: 58px; padding: 0 14px; gap: 8px; }
   .brand-block { width: auto; flex: 1; gap: 8px; }
-  .brand-block h1 { font-size: 14px; }
-  .top-actions { gap: 6px; }
+  .brand-block h1 { font-size: 14px; white-space: nowrap; }
+  .top-actions { gap: 3px; }
   .top-actions .save-state { display: none; }
-  .top-actions .btn { min-height: 34px; padding: 7px 9px; font-size: 12px; }
-  .top-actions .btn svg { width: 14px; }
+  .top-actions .btn { min-height: 44px; padding: 7px 9px; font-size: 12px; }
+  .top-actions .btn svg { width: 16px; }
+  :is(.top-actions, .library-toolbar, .use-heading, .dialog-heading, #colorPicker) .icon-btn, .use-heading .color-trigger { width: 44px; height: 44px; flex-basis: 44px; }
+  .dialog-heading { align-items: center; }
+  .dialog-heading > .icon-btn { margin: -6px -8px -6px 0; }
+  .view-tab, .editor-toolbar .btn, .menu-content button, .no-color { min-height: 40px; }
+  .variable-section .mini-btn, .copy-bar .btn, #captureForm .btn, .settings-row .btn { min-height: 44px; }
+  .settings-row .shared-actions { justify-content: flex-start; }
+  .settings-row > .btn { flex-shrink: 0; }
+  .settings-row:has(> .btn) > div { flex: 1 0 160px; }
   .workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .tag-panel { padding: 9px 12px; border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; display: block; }
   .nav-caption, .footer-storage, .mobile-detail .footer-count, .tag-panel .filter-group { display: none; }
@@ -648,35 +658,49 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
   .tag-panel.mobile-filters-open .filter-group { display: block; margin-top: 12px; }
   .tag-panel.mobile-filters-open .tag-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filter-list { display: flex; overflow-x: auto; gap: 4px; scrollbar-width: none; }
-  .filter-btn { width: auto; min-height: 34px; padding: 7px 10px; flex: 0 0 auto; }
+  .filter-btn { width: auto; min-height: 40px; padding: 7px 10px; flex: 0 0 auto; }
   .filter-btn .filter-label { gap: 6px; }
   .filter-btn svg { width: 14px; height: 14px; }
   .filter-btn .count-pill { display: none; }
   .filter-btn[data-view=trash], .filter-btn[data-view=foundry] { margin: 0; }
   .filter-btn[data-view=trash] { order: 10; }
   .library-panel { border: 0; }
-  .library-toolbar { padding: 18px 17px 0; }
+  .library-toolbar { padding: 10px 17px 0; }
+  .library-toolbar .inline-actions { gap: 0; margin-right: -9px; }
+  .search-wrap { margin-top: 7px; height: 44px; }
+  .list-controls { padding: 4px 0; position: relative; }
+  .list-controls:has(select:not([hidden]))::after { content: ""; position: absolute; right: 5px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; width: 6px; height: 6px; transform: translateY(-2px) rotate(45deg); pointer-events: none; }
+  .select-input { appearance: none; width: auto; min-height: 40px; padding-inline: 6px 24px; text-align: right; text-align-last: right; }
   .prompt-list { padding-left: 9px; padding-right: 9px; }
-  .prompt-card { padding: 15px 10px; gap: 7px; }
-  .card-title { font-size: 13px; }
-  .card-body { font-size: 12px; }
+  .prompt-card { grid-template-columns: minmax(0, 1fr) 34px; padding: 13px 10px 8px; gap: 6px; }
+  .card-title { font-size: 15px; }
+  .card-body { font-size: 13px; }
   .card-bottom { font-size: 11px; }
-  .card-quick { width: 30px; height: 30px; }
-  .detail-panel { display: none; padding: 14px 20px 24px; }
+  .card-quick { width: 44px; height: 44px; margin: -4px -10px -4px 0; }
+  .card-quick svg { width: 17px; height: 17px; }
+  .card-color { min-width: 44px; height: 44px; margin-block: -10px; }
+  .card-color .color-badge { font-size: 12px; }
+  .detail-panel { display: none; padding: 6px 20px 24px; }
   .mobile-detail .workspace { display: block; }
   .mobile-detail .tag-panel, .mobile-detail .library-panel { display: none; }
   .mobile-detail .detail-panel { display: block; height: 100%; }
-  .back-button { display: flex; gap: 7px; color: var(--muted); padding: 7px 0 17px; font-size: 12px; }
+  .back-button { display: flex; gap: 7px; color: var(--blue); min-height: 44px; padding: 0; font-size: 14px; }
   .back-button svg { width: 15px; }
-  .use-heading { padding-bottom: 22px; gap: 8px; }
+  .use-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding-bottom: 18px; }
+  .title-block { display: contents; }
+  .use-heading :is(h2, .chip-row) { grid-column: 1 / -1; }
+  .use-heading .chip-row { margin: 0; }
+  .use-heading .chip-row:empty { display: none; }
   .use-heading h2 { font-size: 22px; }
-  .use-heading .inline-actions { margin-top: 19px; gap: 0; }
-  .prompt-meta { font-size: 10px; flex-wrap: wrap; }
+  .use-heading .inline-actions { grid-area: 1 / 2; margin: 0; gap: 0; }
+  .use-heading .menu-content { top: 44px; }
+  .editor-toolbar { flex-wrap: wrap; }
+  .prompt-meta { font-size: 11px; margin: 0; }
   .prompt-meta .updated-at { display: none; }
   .variable-fields, .builder-grid { grid-template-columns: 1fr; }
   .copy-bar { bottom: -24px; flex-wrap: wrap; gap: 8px; }
   .copy-bar .inline-actions { margin-left: auto; }
-  .rendered-output { font-size: 14px; line-height: 1.9; }
+  .rendered-output { font-size: 16px; min-height: 96px; line-height: 1.65; }
   .advanced-panel summary .muted { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .integration-commands { display: grid; }
   .suggestion-hero { display: grid; }
@@ -692,8 +716,18 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; } }
 @media (max-width: 480px) {
   .settings-row .inline-actions { flex: 1 0 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .settings-row .inline-actions .btn { min-height: 36px; gap: 4px; padding-inline: 3px; }
+  .settings-row .inline-actions .btn { min-height: 44px; gap: 4px; padding-inline: 3px; }
   .settings-row .inline-actions svg { width: 14px; height: 14px; }
+}
+
+@media (max-width: 405px) {
+  /* Keep the visible plus and the dynamic accessible name, including New command. */
+  #newPromptBtn { width: 44px; height: 44px; }
+  #newPromptBtn svg { width: 21px; height: 21px; }
+  #newPromptBtn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .brand-block:has(~ .top-actions #retrySaveBtn:not([hidden])) h1 { display: none; }
+  .detail-panel { padding-inline: 15px; }
+  .copy-bar { padding: 12px 0; }
 }
 
 #localAccessDialog { max-width: min(28rem, calc(100vw - 2rem)); }
@@ -730,3 +764,72 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .variable-field select, .var-field select { min-height: 37px; border-radius: var(--radius); border: 1px solid var(--control-border); padding: 8px 10px; font-size: 13px; background: var(--surface); color: var(--ink); }
 .inline-notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: var(--blue-soft); border-radius: var(--radius); font-size: 13px; }
 .inline-notice button { flex-shrink: 0; }
+
+/* Text controls under 16px can trigger automatic zoom in iPhone Safari. */
+@media (max-width: 760px), (pointer: coarse) {
+  :is(input:not([type=checkbox],[type=radio],[type=file]), textarea, select) { font-size: 16px !important; }
+}
+/* iPhone access is separate from same-computer browser access. */
+#phoneIndicator { color: var(--green); background: var(--green-soft); }
+#phoneDialog { width: min(486px, calc(100% - 32px)); }
+#phoneDialog .dialog-heading { margin-bottom: 16px; }
+#phoneHeading:focus { outline: none; }
+#phoneDialog p, .phone-network, #phoneManual { font-size: 13px; line-height: 1.55; color: var(--secondary); }
+#phoneDialog .muted { font-size: 12px; color: var(--muted); }
+#phoneSteps { display: flex; gap: 8px; list-style: none; padding: 0; margin: 0 0 20px; color: var(--muted); font-size: 12px; font-weight: 550; }
+#phoneSteps li { flex: 1; padding-bottom: 7px; border-bottom: 3px solid var(--line); }
+#phoneSteps [aria-current] { color: var(--blue); border-color: currentColor; }
+#phoneSteps li:has(~ [aria-current]) { border-color: var(--green); }
+#phoneDialog a { color: var(--blue); text-underline-offset: 2px; }
+.phone-device { display: flex; gap: 12px; margin-top: 18px; }
+.phone-device svg { color: var(--blue); width: 20px; height: 20px; }
+.phone-device h3 { font-size: 14px; margin-bottom: 4px; }
+#phoneActive { padding-bottom: 18px; }
+#phoneActive h3 { color: var(--green); font-size: 15px; margin-block: 4px; }
+#phoneActive svg { margin: -3px 3px 0 0; }
+#phoneHandoff { margin-top: 6px; }
+#phoneActive:has(#phoneFinish:not([hidden])) { padding-bottom: 0; }
+#phoneFinish { margin-top: 20px; }
+.phone-network { display: flex; align-items: center; gap: 9px; padding: 10px 12px; margin-block: 18px; border-radius: var(--radius); background: var(--soft); }
+.phone-network:has(#phoneReady:not([hidden])) { color: var(--green); background: var(--green-soft); }
+#phoneHelp { display: block; margin-top: 5px; }
+.phone-navigation { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.phone-navigation .primary { margin-left: auto; }
+#phoneCertificate { border-top: 1px solid var(--line); padding-top: 10px; }
+#phoneOfflineHint, #phoneOfflineUse { margin: 3px 0 0 25px; }
+.phone-options { display: flex; flex-wrap: wrap; gap: 12px; }
+.phone-options label { flex: 2 1 200px; min-width: 0; }
+.phone-options #phoneDuration { flex: 1 1 130px; }
+.phone-options select { width: 100%; }
+#phoneForm { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+#phoneForm .field { margin: 0; }
+#phoneItems { margin: 6px 0; max-height: clamp(110px, 100dvh - 610px, 180px); overflow-y: auto; overscroll-behavior: contain; color: var(--secondary); font-size: 13px; }
+#phoneItems label { padding: 8px 5px; overflow-wrap: anywhere; }
+#phoneItems label + label { border-top: 1px solid var(--line); }
+#phoneItems label:hover { background: var(--soft); }
+#phonePair { text-align: center; }
+#phoneQR { display: block; margin: 0 auto 14px; max-width: 100%; border-radius: 10px; }
+#phonePair h3 { font-size: 16px; margin-bottom: 5px; }
+#phoneExpires { padding-top: 6px; }
+#phoneTrouble { margin-top: 16px; }
+#phoneManual { margin-top: 14px; }
+#phoneManual summary { color: var(--blue); font-weight: 550; }
+#phoneManual p { margin: 10px 0 4px; }
+.phone-address { display: flex; gap: 8px; align-items: center; justify-content: center; }
+#phoneURL { overflow-wrap: anywhere; user-select: all; }
+#phonePIN { display: block; letter-spacing: .06em; font: 600 23px/1.6 var(--mono); color: var(--ink); }
+#phoneStatus:not(:empty) { margin-top: 10px; }
+#phoneActions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-top: 16px; margin-top: 14px; border-top: 1px solid var(--line); }
+@media (max-width: 760px) {
+  #phoneDialog :is(.check-line, button, select) { min-height: 44px; }
+  #phoneManual summary { line-height: 44px; }
+  #phoneCopy { width: 44px; flex-basis: 44px; }
+  .top-actions:has(#phoneIndicator:not([hidden])) #newPromptBtn { width: 44px; }
+  .top-actions:has(#phoneIndicator:not([hidden])) #newPromptBtn span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+}
+@media (max-width: 365px) {
+  #phoneDialog { padding: 16px; }
+  .phone-navigation .btn { padding-inline: 10px; gap: 4px; }
+  .brand-block:has(~ .top-actions #phoneIndicator:not([hidden])) .brand-mark { display: none; }
+  .top-actions { gap: 0; }
+}

@@ -1,14 +1,14 @@
 {
   "name": "prompt-keeper",
-  "version": "1.8.0",
-  "buildNumber": 20,
+  "version": "1.9.0",
+  "buildNumber": 23,
   "private": true,
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
     "build:mac": "zsh desktop/package-macos.zsh build",
-    "test": "node --test tests/server.test.mjs tests/storage.test.mjs tests/integrations.test.mjs tests/sharing.test.mjs",
-    "test:browser": "node --test tests/browser.test.mjs tests/extension.test.mjs"
+    "test": "node --test tests/server.test.mjs tests/storage.test.mjs tests/integrations.test.mjs tests/sharing.test.mjs tests/phone.test.mjs",
+    "test:browser": "node --test tests/browser.test.mjs tests/extension.test.mjs tests/phone-browser.test.mjs tests/offline-browser.test.mjs"
   },
   "devDependencies": {
     "axe-core": "4.10.3",

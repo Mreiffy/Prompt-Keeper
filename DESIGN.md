@@ -40,11 +40,17 @@ This should feel like a native Mac split-view workbench for people who treat pro
 - **Approach:** Native split view with vertical separators and a clear editor-first reading path.
 - **Desktop:** Three panes: 200px source filters, 328px prompt index, and a broad document workspace. The index progressively renders 60 prompts at a time while search covers the full library.
 - On narrow screens, open the library first with horizontal view navigation. Selecting a prompt opens a dedicated workspace with a back action. Collection, color and tag filters expand on demand.
+- Keep the compact title on its own line, use 16px text fields to avoid iPhone focus zoom, and give frequent touch actions a 44px target. At the narrowest widths the plus button keeps its accessible name.
+- The paired iPhone view has one reading column. Keep the name, preview, collection and named color together. Pin Copy within thumb reach in portrait. Use the native share sheet when available. Put pairing in Workspace settings and show its toolbar shortcut only while access is active.
+- Guide iPhone setup where access is granted. Show one desktop step at a time and distinguish computer readiness from a paired phone. In Safari, explain the Home Screen before saving. Let people skip the guide and reopen it from settings. Show saved status only after the encrypted copy is written.
+- Keep offline use in the same library. Show the save time and Reconnect above the list and reader. Keep Lock within reach. Offer the offline controls in settings only after explicit desktop approval. State the fixed expiry and limits of remote removal before someone grants access.
 - **Radius:** 4-8px. Use separators and unframed sections instead of nested cards.
 
 ## Product Rules
 - **Use first:** Hide the Inputs section when there are no variables. Separate Use and Edit with accessible tabs; keep the document preview unframed.
 - **Use is counted when copied or run:** Copying a prompt is a real use, not only executing it from the app.
+- In the paired iPhone view, reading and copying leave the desktop database untouched. Only a deliberate Save with edit permission writes a prompt. Recheck before copying, preserve inputs by name, and offer to save a copy when edits conflict.
+- An offline copy is read-only. Keep search, filters, template inputs, Copy and Share available. Never queue edits or extend offline access silently. Keep an unfinished live draft in memory across a lock in the same tab and restore it only after live permission is checked again.
 - **Cards stay actionable:** Library cards can be selected from anywhere on the card and copied from the card footer.
 - **Collections use familiar naming:** Existing pack data remains compatible, but the interface calls them collections. Navigation and Discover share collection/tag filters.
 - **Tags are manipulated directly:** Tags should render as removable chips with one-keystroke add behavior and suggestions, not as a comma-field the user has to decode.

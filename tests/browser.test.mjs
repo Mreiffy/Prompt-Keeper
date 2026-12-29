@@ -444,6 +444,27 @@ test("desktop, tablet, and mobile layouts preserve navigation and content", asyn
   assert.deepEqual(errors, []);
 });
 
+test("compact controls keep readable fields, touch targets and correct input counts", async t => {
+  const { page } = await setup(t, { prompts: [{ ...fixtures[0], content: "{{company}}" }] });
+  await page.setViewportSize({ width: 320, height: 740 });
+  const size = selector => page.locator(selector).first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  assert.ok(await size("#searchInput") >= 16);
+  assert.ok((await page.locator(".card-quick").first().boundingBox()).height >= 44);
+  assert.ok(await page.getByRole("button", { name: "New prompt", exact: true }).isVisible());
+  await page.locator(".card-select").click();
+  assert.ok(await size("#var-company") >= 16);
+  assert.equal(await page.locator("#previewStats").innerText(), "1 word");
+  await page.fill("#var-company", "Two words");
+  assert.equal(await page.locator("#previewStats").innerText(), "2 words");
+  await page.click("#editToggleBtn");
+  assert.ok(await size("#contentInput") >= 16);
+  assert.equal(await page.locator("#promptBrief").innerText(), "1 word · 1 input");
+  await page.click("#settingsBtn");
+  assert.ok(await size("#appearanceMode") >= 16);
+  assert.match(await page.locator("#settingsLibraryCount").innerText(), /^1 item, including Trash/);
+  assert.equal(await page.locator("#settingsDialog").evaluate(el => el.scrollWidth > el.clientWidth), false);
+});
+
 test("local builder and CLI integrations use previews, confirmation, and real HTTP execution", async (t) => {
   const { page, server } = await setup(t);
   await page.locator('[data-prompt-id="two"] .card-select').click(); await page.locator("#toolsPanel > summary").click();

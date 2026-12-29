@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f8fafb">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Prompt Keeper">
+  <title>Prompt Keeper</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/phone-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <script src="/appearance.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/phone.css">
+</head>
+<body>
+  <main id="join">
+    <img src="/phone-icon.png" width="52" height="52" alt="">
+    <h1 id="joinHeading" tabindex="-1">Prompt Keeper</h1>
+    <p id="joinNote" role="status">Connecting to your computer…</p>
+    <form id="pair" hidden>
+      <label for="pin">Pairing code</label>
+      <input id="pin" type="text" inputmode="numeric" maxlength="9" autocomplete="one-time-code" pattern="[0-9 ]{8,9}" placeholder="0000 0000" required>
+      <button class="btn primary" type="submit">Connect</button>
+    </form>
+    <button id="reconnect" type="button" class="btn primary" hidden>Try again</button>
+    <button id="forget" type="button" class="danger" hidden>Forget this computer</button>
+    <p id="pairHelp" hidden>Keep Tailscale on. On your computer, open Workspace settings → Connect iPhone. Follow the steps, then choose Enter a code instead. Already paired in Safari? Choose Manage iPhone → Replace phone for a new code.</p>
+    <noscript>Turn on JavaScript in Safari to connect.</noscript>
+  </main>
+  <main id="locked" hidden>
+    <img src="/phone-icon.png" width="52" height="52" alt="">
+    <h1 id="lockTitle" tabindex="-1">Unlock Prompt Keeper</h1>
+    <p id="lockHint"></p>
+    <button id="unlockPasskey" class="btn primary" hidden><i data-lucide="key-round"></i>Unlock with passkey</button>
+    <form id="unlockForm" hidden>
+      <label for="unlockSecret">Offline password</label>
+      <div class="secret-field">
+        <input id="unlockSecret" type="password" autocomplete="current-password" required autocapitalize="none" spellcheck="false">
+        <button type="button" id="showUnlock" aria-label="Show password" aria-pressed="false"><i data-lucide="eye"></i><i data-lucide="eye-off"></i></button>
+      </div>
+      <button type="submit" class="btn primary">Unlock</button>
+    </form>
+    <p role="status" id="unlockStatus"></p>
+    <button type="button" id="eraseLocked" class="danger">Forget this computer</button>
+  </main>
+  <div id="workspace" hidden>
+    <header>
+      <div id="brand"><img src="/phone-icon.png" width="28" height="28" alt="">Prompt Keeper</div>
+      <button id="back" hidden><i data-lucide="chevron-left"></i>Library</button>
+      <button id="cancelEdit" hidden>Cancel</button>
+      <div id="tools">
+        <button id="lockNow" aria-label="Lock offline copy" hidden><i data-lucide="lock"></i></button>
+        <button id="settings" aria-label="Connection and appearance" aria-haspopup="dialog"><i data-lucide="settings-2"></i></button>
+        <button id="new" class="btn primary" hidden><i data-lucide="plus"></i>New</button>
+        <button id="edit" hidden><i data-lucide="pencil"></i>Edit</button>
+        <button id="save" class="btn primary" type="submit" form="editor" hidden>Save</button>
+      </div>
+    </header>
+    <div id="offlineBar" hidden>
+      <div><strong>Offline copy</strong><span id="savedTime"></span></div>
+      <button type="button" id="tryLive">Reconnect</button>
+    </div>
+    <div id="notice" role="status"></div>
+    <main id="list">
+      <div class="heading"><h1 tabindex="-1">Library</h1><span id="accessLabel"></span></div>
+      <label class="find"><i data-lucide="search"></i><input type="search" id="query" aria-label="Search prompts" autocomplete="off" placeholder="Search prompts" enterkeyhint="search"></label>
+      <div class="filters">
+        <button type="button" id="favorites" aria-pressed="false"><i data-lucide="star"></i>Favorites</button>
+        <label id="filterLabel"><i data-lucide="palette"></i><span>All colors</span><i data-lucide="chevron-down"></i>
+          <select id="colors" aria-label="Filter by color"></select>
+        </label>
+        <span id="count" role="status"></span>
+      </div>
+      <div id="results"></div>
+      <div id="empty" hidden>
+        <h2></h2><p></p>
+        <button id="clear" type="button">Clear filters</button>
+      </div>
+      <button id="more" type="button" hidden>Show more prompts</button>
+    </main>
+    <main id="reader" hidden>
+      <div id="meta"></div>
+      <h1 id="name" tabindex="-1"></h1>
+      <form id="variables" hidden>
+        <div class="heading"><h2>Inputs</h2><button type="reset">Reset</button></div>
+        <div id="fields"></div>
+      </form>
+      <p id="text"></p>
+      <div id="copyBar">
+        <p id="missing" role="status"></p>
+        <div class="buttons">
+          <button id="share" class="btn" type="button" hidden aria-label="Share filled prompt"><i data-lucide="share"></i></button>
+          <button id="copy" class="btn primary" type="button"><i data-lucide="copy"></i><span>Copy prompt</span></button>
+        </div>
+      </div>
+    </main>
+    <main id="compose" hidden>
+      <h1 id="editHeading" tabindex="-1">New prompt</h1>
+      <form id="editor">
+        <label>Name<input id="title" maxlength="180" autocomplete="off" required placeholder="Give your prompt a name"></label>
+        <label>Prompt<textarea id="content" rows="8" maxlength="200000" required placeholder="Type a prompt. Use {{topic}} for an input."></textarea></label>
+        <label>Color<select id="labelColor"></select></label>
+        <label class="check-line"><input type="checkbox" id="favorite">Favorite</label>
+        <p id="agentNote"></p>
+      </form>
+      <div id="conflict" role="alert" hidden>
+        <p>This prompt changed on your computer. Your edits are still here.</p>
+        <div class="buttons"><button class="btn" id="latest">View latest</button><button class="btn primary" id="saveCopy">Save a copy</button></div>
+      </div>
+    </main>
+    <footer><span><i data-lucide="shield-check"></i><span id="source">Private connection</span></span><span id="release"></span></footer>
+  </div>
+  <dialog id="preferences" aria-labelledby="prefTitle">
+    <div class="heading"><h2 id="prefTitle" tabindex="-1" autofocus>iPhone settings</h2><button id="done">Done</button></div>
+    <div id="setupPanel" hidden>
+      <div id="home">
+        <h3>Add to Home Screen</h3>
+        <p id="homeHint"></p>
+        <ol>
+          <li>In Safari, tap <strong>Share</strong> <i data-lucide="share" aria-hidden="true"></i>, then <strong>Add to Home Screen</strong>.</li>
+          <li>Enable <strong>Open as Web App</strong> if shown. Tap <strong>Add</strong> and open the icon.</li>
+          <li>Need a code? On your computer, choose <strong>Replace phone → Enter a code instead</strong>. This ends Safari’s live access.</li>
+        </ol>
+        <button class="btn primary" id="continueSafari">Continue in Safari</button>
+      </div>
+      <div id="guideOffline" hidden>
+        <h3 id="guideTitle"></h3>
+        <p id="guideChange" role="status"></p>
+        <p id="guideHint" role="status"></p>
+        <p id="guideNote"></p>
+        <div id="guideTest" hidden>
+          <h3>Try it offline</h3>
+          <ol>
+            <li>Turn on Airplane Mode and turn off Wi‑Fi.</li>
+            <li>Reopen the same icon or tab. Unlock and copy a prompt.</li>
+            <li>Go online and reconnect to edit or update the copy.</li>
+          </ol>
+          <button id="guideLock" class="btn primary"><i data-lucide="lock"></i>Lock now</button>
+        </div>
+        <button class="btn primary" id="guideSave" hidden><i data-lucide="download"></i>Save offline</button>
+        <button class="btn" id="guideCheck" hidden>Check again</button>
+        <button id="guideBack"><i data-lucide="chevron-left"></i>Home Screen tips</button>
+      </div>
+    </div>
+    <div id="settingsPanel">
+      <button id="setupGuide" type="button"><i data-lucide="smartphone"></i>Setup guide<i data-lucide="chevron-right"></i></button>
+      <label class="heading" for="appearanceMode">Appearance
+        <select id="appearanceMode" class="settings-select">
+          <option value="system">System</option><option value="day">Day</option><option value="dark">Dark</option>
+        </select>
+      </label>
+      <section>
+        <div class="heading"><h3>Offline copy</h3><button id="lockInSettings" hidden><i data-lucide="lock"></i>Lock</button></div>
+        <p id="offlineHint"></p>
+        <div class="buttons">
+          <button type="button" id="saveOffline" hidden><i data-lucide="download"></i>Save offline</button>
+          <button type="button" id="updateOffline" hidden>Update copy</button>
+          <button type="button" class="danger" id="removeOffline" hidden>Remove copy</button>
+        </div>
+        <p id="offlineStatus" role="status"></p>
+      </section>
+      <section><h3>Live connection</h3><p id="connection"></p>
+        <p>Keep Tailscale on and your computer awake to edit or update prompts.</p>
+      </section>
+      <button id="disconnect" class="danger">Disconnect iPhone</button>
+    </div>
+  </dialog>
+  <dialog id="protection" aria-labelledby="protectTitle">
+    <div class="heading"><h2 id="protectTitle" tabindex="-1" autofocus>Save offline</h2><button id="cancelProtect">Cancel</button></div>
+    <p id="copyScope"></p>
+    <p id="saveLocation">Using the Home Screen? Save from the app icon.</p>
+    <div id="passkeyChoice" hidden>
+      <button class="btn primary" id="savePasskey"><i data-lucide="key-round"></i>Use a passkey</button>
+      <p>Use a passkey on this iPhone with Face ID, Touch ID or your device passcode.</p>
+      <button type="button" id="usePassword">Use a password instead</button>
+    </div>
+    <form id="protectForm">
+      <label for="newSecret">Offline password</label>
+      <div class="secret-field">
+        <input id="newSecret" type="password" autocomplete="new-password" required autocapitalize="none" spellcheck="false">
+        <button type="button" id="showNew" aria-label="Show passwords" aria-pressed="false"><i data-lucide="eye"></i><i data-lucide="eye-off"></i></button>
+      </div>
+      <label for="confirmSecret">Confirm password</label>
+      <input id="confirmSecret" type="password" autocomplete="new-password" required autocapitalize="none" spellcheck="false">
+      <p>Use a long, unique passphrase. It’s never sent to your computer. If you forget it, pair again.</p>
+      <button type="submit" class="btn primary"><i data-lucide="lock"></i>Save offline</button>
+    </form>
+    <p id="protectStatus" role="status"></p>
+  </dialog>
+  <script src="/vendor/lucide.min.js"></script>
+  <script type="module" src="/phone.js"></script>
+</body>
+</html>
