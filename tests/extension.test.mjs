@@ -22,7 +22,7 @@ test("the browser extension inserts a filled prompt into the selected draft with
     args: ["--disable-extensions-except=" + ext, "--load-extension=" + ext] });
   t.after(async () => { await context.close(); await rm(root, { recursive: true, force: true }); });
   context.setDefaultTimeout(6000);
-  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
+  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker", { timeout: 15000 });
   await worker.evaluate(port => chrome.storage.local.set({ port }), Number(new URL(server.base).port));
   const page = await context.newPage();
   await page.goto("http://127.0.0.1:" + chat.address().port);
@@ -103,6 +103,11 @@ test("the browser extension inserts a filled prompt into the selected draft with
   await closed;
   assert.ok((await server.state()).store.prompts.some(p => p.title === "From a chat" && p.content === "My selection\nKeep this formatting."));
 
+  async function readVault() {
+    const response = await localFetch(server.base + "/api/vault");
+    assert.equal(response.status, 200);
+    return response.json();
+  }
   await t.test("private capture waits for confirmation and never sends the selection to the library or chat", async () => {
     const original = (await server.state()).store;
     const title = "Confidential fixture", text = "Secluded selection\nKeep the line break.";
@@ -119,13 +124,13 @@ test("the browser extension inserts a filled prompt into the selected draft with
     assert.equal(await picker.inputValue("#vaultTitle"), title);
     assert.equal(await picker.inputValue("#vaultContent"), text);
     await picker.locator("#vaultStatus").filter({hasText:"Encrypted draft saved"}).waitFor();
-    const before = (await (await localFetch(server.base + "/api/vault")).json()).revision;
+    const before = (await readVault()).revision;
     const browserStorage = await picker.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
     const extensionStorage = await worker.evaluate(async () => JSON.stringify([await chrome.storage.local.get(), await chrome.storage.session.get()]));
     const closed = picker.waitForEvent("close", { timeout: 12000 });
     await picker.getByRole("button", {name:"Save private prompt"}).click();
     await closed;
-    const record = await (await localFetch(server.base + "/api/vault")).json();
+    const record = await readVault();
     assert.notEqual(record.revision, before);
     assert.deepEqual((await server.state()).store, original);
     const config = (await (await localFetch(server.base + "/api/mcp-config")).json()).mcpServers["prompt-keeper"];
@@ -145,13 +150,17 @@ test("the browser extension inserts a filled prompt into the selected draft with
   });
   await t.test("closing private capture before unlock discards the selection", async () => {
     const before = await server.state();
+    const beforeVault = await readVault();
     const picker = await selectText("Closing without saving");
     await picker.selectOption("#captureType", "private");
     await picker.click("#captureSave");
     await picker.waitForSelector("#vaultSecret");
-    const closed = picker.waitForEvent("close", { timeout: 12000 });
-    await picker.keyboard.press("Escape");
-    await closed;
+    // Escape closes the capture window on keydown, so it cannot reliably receive keyup.
+    await Promise.all([
+      picker.waitForEvent("close", { timeout: 12000 }),
+      picker.keyboard.down("Escape"),
+    ]);
     assert.deepEqual((await server.state()).store, before.store);
+    assert.deepEqual(await readVault(), beforeVault);
   });
 });
