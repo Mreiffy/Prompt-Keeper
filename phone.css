@@ -152,6 +152,12 @@ footer svg { width: 15px; color: var(--green); }
 .secret-field button[aria-pressed="false"] svg:last-child { display: none; }
 @media (max-height: 670px) {
   #offlineBar { margin: -6px 0 12px; padding: 1px 10px; }
+  #preferences:has(#setupPanel:not([hidden])) { max-height: calc(100dvh - 32px); padding: 8px 16px 12px; }
+  #preferences:has(#setupPanel:not([hidden])) > .heading { top: -8px; }
+  #setupPanel { padding-top: 6px; }
+  #setupPanel ol { margin-block: 12px 14px; line-height: 1.4; }
+  #setupPanel li { margin-top: 8px; }
+  #guideTest { margin-top: 12px; padding-top: 12px; }
   #protection p { margin-top: 6px; line-height: 1.4; }
   #protectForm { margin-top: 14px; gap: 8px; }
   #protectForm .btn { margin-top: 2px; }

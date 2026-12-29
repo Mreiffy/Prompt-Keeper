@@ -97,7 +97,7 @@ export function setupOffline({ download, refresh, failed, lockWorkspace, openCop
     $("home").hidden = !home;
     $("homeHint").textContent = unlocked
       ? "Your saved copy can stay in Safari. The app icon may need its own pairing and offline copy."
-      : "Want an app icon? Add it before saving offline. Safari and the icon can store separate copies.";
+      : "Add the icon before saving offline. Safari and the app can store separate copies.";
     $("guideOffline").hidden = home;
     $("prefTitle").textContent = !guided ? "iPhone settings" : home && !unlocked ? "iPhone connected" : "Setup guide";
     $("done").textContent = guided && !unlocked ? "Skip" : "Done";
@@ -139,7 +139,7 @@ export function setupOffline({ download, refresh, failed, lockWorkspace, openCop
     $("done").textContent = ready || !allowed ? "Done" : "Skip";
     if (ready) {
       $("guideTitle").textContent = live ? "Offline copy saved" : "You’re using your offline copy";
-      $("guideNote").textContent = live ? "To erase it, choose Remove copy in Prompt Keeper settings."
+      $("guideNote").textContent = live ? "To erase it, choose Remove copy in settings."
         : "You can view, fill and copy prompts here. Reconnect for live changes. To erase this copy, choose Remove copy in settings.";
     } else if (allowed) {
       $("guideTitle").textContent = "Use prompts offline";

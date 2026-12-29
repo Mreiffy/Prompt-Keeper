@@ -90,6 +90,11 @@ async function clear(page) {
 
 test("the Safari guide can be skipped, reopened, canceled and completed with a real offline save", async t => {
   const { app, page, calls, ctx, proxy } = await setup(t, { guide: true, width: 320, height: 568 });
+  const fits = selector => page.locator(selector).evaluate(button => {
+    const rect = button.getBoundingClientRect(), panel = button.closest("dialog").getBoundingClientRect();
+    return rect.height >= 44 && rect.top >= panel.top && rect.bottom <= panel.bottom;
+  });
+  assert.ok(await fits("#continueSafari"));
   assert.match(await page.innerText("#home"), /Add to Home Screen/);
   assert.match(await page.innerText("#home"), /Replace phone/);
   await page.tap("#done");
@@ -117,6 +122,7 @@ test("the Safari guide can be skipped, reopened, canceled and completed with a r
   await page.fill("#confirmSecret", password);
   await page.tap("#protectForm [type=submit]");
   await page.waitForSelector("#guideTest");
+  assert.ok(await fits("#guideLock"));
   assert.match(await page.innerText("#guideTitle"), /copy saved/);
   assert.match(await page.innerText("#guideHint"), /2 prompts.*Saved.*Expires/);
   assert.equal((await savedRecord(page)).until, (await app.control()).until);
